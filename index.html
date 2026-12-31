@@ -6,43 +6,78 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="Бархан" />
-  <meta name="theme-color" content="#1b2236" />
-  <title>Бархан — мобильный шутер</title>
+  <meta name="apple-mobile-web-app-title" content="StandVibe" />
+  <meta name="theme-color" content="#1a0f33" />
+  <title>StandVibe</title>
   <link rel="stylesheet" href="/src/style.css" />
 </head>
 <body>
   <canvas id="game"></canvas>
 
+  <div id="splash">
+    <div class="logo">STAND<span>VIBE</span></div>
+    <div class="load"><i id="load-fill"></i></div>
+    <div class="load-info"><span id="load-status">Загрузка карты...</span><b id="load-percent">0%</b></div>
+  </div>
+
   <main id="lobby" class="screen">
-    <header class="top">
-      <h1>Бархан</h1>
-      <div class="wallet">
-        <span class="gold">Gold <b id="gold">0</b></span>
-        <span class="silver">Silver <b id="silver">0</b></span>
-      </div>
-    </header>
     <nav class="tabs">
-      <button data-tab="play" class="active">Играть</button>
-      <button data-tab="cases">Кейсы</button>
-      <button data-tab="inventory">Инвентарь</button>
-      <button data-tab="market">Рынок</button>
+      <button data-tab="play" class="active" aria-label="Играть"><svg viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></svg></button>
+      <button data-tab="inventory" aria-label="Инвентарь"><svg viewBox="0 0 24 24"><path d="M2 6h20v6h-8l-1 3h-3l-1 6H4l2-9H2z"/></svg><em id="inv-badge" hidden>0</em></button>
+      <button data-tab="cases" aria-label="Кейсы"><svg viewBox="0 0 24 24"><path d="M3 10l2-5h14l2 5zm1 2h6v3h4v-3h6v8H4z"/></svg></button>
+      <button data-tab="market" aria-label="Рынок"><svg viewBox="0 0 24 24"><path d="M2 3h4l1 3h15l-3 9H8L4.500 5H2zM9 17a2 2 0 110 4 2 2 0 010-4zm9 0a2 2 0 110 4 2 2 0 010-4z"/></svg></button>
+      <button data-tab="settings" aria-label="Настройки"><svg viewBox="0 0 24 24" class="gear"><circle cx="12" cy="12" r="6"/><circle class="teeth" cx="12" cy="12" r="9"/></svg></button>
     </nav>
 
-    <section id="tab-play" class="panel scroll">
-      <div class="modes">
-        <button class="mode" data-mode="tdm"><b>Командный бой</b><span>Мгновенное возрождение, до 30 убийств</span></button>
-        <button class="mode" data-mode="defuse"><b>Закладка бомбы</b><span>Раунды, закупка, точки A и B</span></button>
-        <button class="mode" data-mode="arms"><b>Гонка вооружений</b><span>Новое оружие каждые 2 убийства</span></button>
+    <header class="top">
+      <div class="profile">
+        <div class="avatar">SV</div>
+        <div>
+          <b id="nickname">Player</b>
+          <div class="rank">
+            <span id="level">76</span>
+            <div><small id="xp-text">533 / 5060</small><div class="xp"><i id="xp-fill"></i></div></div>
+          </div>
+        </div>
       </div>
-      <div class="rewards">
-        <button id="bonus-start">Забрать стартовый бонус</button>
-        <button id="bonus-match">Награды за матчи</button>
+      <div class="wallet">
+        <div class="money silver"><i>C</i><b id="silver">0</b><button id="plus-silver" aria-label="Получить серебро">+</button></div>
+        <div class="money gold"><i>G</i><b id="gold">0</b><button id="plus-gold" aria-label="Получить голду">+</button></div>
       </div>
+    </header>
+
+    <section id="tab-play" class="panel home">
+      <aside class="friends">
+        <h2>Мои друзья <span>+4</span></h2>
+        <ul id="friends-list" class="scroll">
+          <li><i>Б</i><div>Барс<small>Бот, в сети</small></div></li>
+          <li><i>Л</i><div>Лис<small>Бот, в сети</small></div></li>
+          <li><i>С</i><div>Сокол<small>Бот, недавно</small></div></li>
+          <li><i>Р</i><div>Рысь<small>Бот, не в сети</small></div></li>
+        </ul>
+        <button id="btn-friends">Найти друзей</button>
+      </aside>
+
+      <div id="hero-zone" aria-label="Персонаж"></div>
+
+      <aside class="right">
+        <div class="events scroll">
+          <div class="pass"><b>FREE PASS</b><span>ур. <span id="pass-level">12</span></span></div>
+          <div class="daily">
+            <h3>СОБЫТИЯ</h3>
+            <button id="btn-daily" disabled>Ежедневная награда</button>
+            <button id="bonus-start">Забрать стартовый бонус</button>
+            <button id="bonus-match">Награды за матчи</button>
+          </div>
+        </div>
+        <button id="btn-mode">ВЫБЕРИТЕ РЕЖИМ<small id="mode-name">Командный бой</small></button>
+        <button id="btn-play">ИГРАТЬ</button>
+      </aside>
     </section>
-    <section id="tab-cases" class="panel scroll" hidden><div id="cases" class="grid"></div></section>
-    <section id="tab-inventory" class="panel scroll" hidden><div id="inventory" class="grid"></div></section>
-    <section id="tab-market" class="panel scroll" hidden>
+
+    <section id="tab-inventory" class="panel sheet scroll" hidden><h2>Инвентарь</h2><div id="inventory" class="grid"></div></section>
+    <section id="tab-cases" class="panel sheet scroll" hidden><h2>Кейсы</h2><div id="cases" class="grid"></div></section>
+    <section id="tab-market" class="panel sheet scroll" hidden>
       <div class="filters">
         <select id="f-rarity" aria-label="Редкость"></select>
         <select id="f-weapon" aria-label="Оружие"></select>
@@ -50,6 +85,24 @@
       </div>
       <div id="market" class="grid"></div>
     </section>
+    <section id="tab-settings" class="panel sheet scroll" hidden>
+      <h2>Настройки</h2>
+      <label>Чувствительность камеры <input id="set-sens" type="range" min="0.5" max="2" step="0.1" value="1" /></label>
+    </section>
+
+    <div id="mode-menu" class="modal" hidden>
+      <div class="box">
+        <h2>Выберите режим</h2>
+        <button class="pick active" data-pick="tdm">Командный бой</button>
+        <button class="pick" data-pick="defuse">Закладка бомбы</button>
+        <button class="pick" data-pick="arms">Гонка вооружений</button>
+      </div>
+    </div>
+    <div hidden>
+      <button class="mode" data-mode="tdm"></button>
+      <button class="mode" data-mode="defuse"></button>
+      <button class="mode" data-mode="arms"></button>
+    </div>
   </main>
 
   <div id="roulette" class="modal" hidden>
@@ -90,6 +143,40 @@
 
   <div id="rotate">Поверните iPhone горизонтально</div>
 
+  <script>
+    (function () {
+      var $ = function (id) { return document.getElementById(id); };
+      var statuses = ['Загрузка карты...', 'Загрузка скинов...', 'Подключение...'];
+      var start = null;
+      function step(t) {
+        if (start === null) start = t;
+        var p = Math.min((t - start) / 1800, 1);
+        $('load-fill').style.transform = 'scaleX(' + p + ')';
+        $('load-percent').textContent = Math.round(p * 100) + '%';
+        $('load-status').textContent = statuses[Math.min(2, Math.floor(p * 3))];
+        if (p < 1) requestAnimationFrame(step);
+        else setTimeout(function () { $('splash').classList.add('done'); }, 200);
+      }
+      requestAnimationFrame(step);
+
+      var mode = 'tdm';
+      $('btn-mode').onclick = function () { $('mode-menu').hidden = false; };
+      $('mode-menu').onclick = function (e) {
+        var pick = e.target.closest('.pick');
+        if (pick) {
+          mode = pick.dataset.pick;
+          $('mode-name').textContent = pick.textContent;
+          document.querySelectorAll('.pick').forEach(function (b) { b.classList.toggle('active', b === pick); });
+        }
+        if (pick || e.target === this) this.hidden = true;
+      };
+      $('btn-play').onclick = function () { document.querySelector('.mode[data-mode="' + mode + '"]').click(); };
+      $('plus-silver').onclick = $('plus-gold').onclick = function () {
+        var start = $('bonus-start');
+        (start.disabled ? $('bonus-match') : start).click();
+      };
+    })();
+  </script>
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>
