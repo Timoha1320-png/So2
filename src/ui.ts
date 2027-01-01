@@ -1,5 +1,5 @@
 import {
-  CASES, MAX_STICKERS, PASS_REWARDS, SKINS, caseContents, customPromos, formatPattern, getSkin, itemTitle, levelReward, odds,
+  CASES, CATALOG, MAX_STICKERS, PASS_REWARDS, SKINS, caseContents, customPromos, formatPattern, getSkin, itemTitle, levelReward, odds,
   patternTransform, priceOf, rewardLabel, skinTitle,
 } from './economy';
 import type { Economy } from './economy';
@@ -150,6 +150,7 @@ export function charmIcon(id: CharmId, size = 28): string {
 function itemArt(s: Skin, pattern?: number): string {
   const [a, b] = s.colors;
   if (s.weapon) return weaponIcon(s.weapon, s.colors, pattern, s.style, s.glow);
+  if (s.charmId) return charmIcon(s.charmId, 44);
   if (s.caseId) return caseIcon(CASES.find((c) => c.id === s.caseId)!);
   if (s.fragment) {
     return svg(`<path d="M46 2l18 12-6 24-20-6-4-18Z" fill="${a}" stroke="${b}" stroke-width="1.5"/><path d="M46 2l-2 20 14 16M44 22l-10-8" fill="none" stroke="${b}" opacity=".6"/>`);
@@ -229,7 +230,7 @@ const FLAG_ICONS: Record<KillFlag, string> = {
 
 /** порядок ячеек в закупке; названия, которых нет в WEAPONS, показываются неактивными */
 const BUY_GRID: Partial<Record<Slot, string[]>> = {
-  pistol: ['G22', 'USP', 'P350', 'Berettas', 'TEC-9'],
+  pistol: ['G22', 'USP', 'P350', 'TEC-9'],
   smg: ['MAC10', 'UMP45', 'MP5', 'MP7'],
   rifle: ['FN FAL', 'FAMAS', 'VAL', 'M4', 'AKR'],
   shotgun: ['FabM', 'SM1014', 'SPAS', 'M60'],
@@ -315,6 +316,10 @@ export class UI {
     private onStart: (mode: GameMode, side: Side) => void,
     private onSettings: () => void = () => {},
   ) {
+    // золотой указатель рулетки
+    const pointer = document.createElement('style');
+    pointer.textContent = '.reel::after { background: #ffd257; width: 3px; box-shadow: 0 0 8px 2px #ffb020; z-index: 1; }';
+    document.head.appendChild(pointer);
     this.bindMatchMenu();
     this.bindTabs();
     this.bindActions();
@@ -629,7 +634,8 @@ export class UI {
         `<div class="grid" style="width:100%">${g.skins.map((s) => card(s, '')).join('')}</div>`,
       ).join('') +
       (owned
-        ? `<button data-act="open" data-id="${def.id}">Открыть</button>`
+        ? `<button data-act="open" data-id="${def.id}">Открыть</button>` +
+          `<button data-act="sell-case" data-id="${def.id}">Продать за ${this.eco.caseSellValue(def.id)} G</button>`
         : `<button data-act="buy-case" data-id="${def.id}" ${this.eco.canBuyCase(def.id) ? '' : 'disabled'}>Купить за ${def.price} ${currencyName(def)}</button>`) +
       `<button data-close>Закрыть</button></div>`;
   }
@@ -667,13 +673,15 @@ export class UI {
 
   // ---------- крафт ----------
   private craft(rarity: Rarity): void {
+    // пока крутится рулетка, фрагменты не тратим
+    if (this.spinning) return;
     const result = this.eco.craft(rarity);
     if (!result) return;
-    const { skin, item } = result;
-    this.revealModal.innerHTML =
-      `<div class="box"><h2>Создано из фрагментов</h2>${card(skin, '', item)}` +
-      `<button data-close>Забрать</button></div>`;
-    this.revealModal.hidden = false;
+    const pool = CATALOG.filter((s) => s.rarity === rarity);
+    const winIndex = 34;
+    const strip = Array.from({ length: 40 }, (_, i) =>
+      (i === winIndex ? result.skin : pool[Math.floor(Math.random() * pool.length)]));
+    this.spin({ ...result, strip, winIndex });
   }
 
   private openPicker(stickerUid: string): void {
@@ -894,7 +902,7 @@ export class UI {
     return `<div class="card" data-rarity="${r}" style="--r:${RARITY_COLORS[r]}"><b>${r}</b>` +
       `<small>${this.eco.data.fragments[r]} / ${CRAFT_COST} фрагментов</small>` +
       (shop ? `<button data-act="buy-fragment" data-id="${r}" ${this.eco.canBuyFragments(r) ? '' : 'disabled'}>Купить 1 за ${FRAGMENT_PRICES[r]} Gold</button>` : '') +
-      (shop ? '' : `<button data-act="sell-fragment" data-id="${r}">Продать 1 за ${this.eco.fragmentSellValue(r)} Gold</button>`) +
+      (shop ? '' : `<button data-act="sell-fragment" data-id="${r}">Продать за ${this.eco.fragmentSellValue(r)} G</button>`) +
       `<button data-act="craft" data-id="${r}" ${this.eco.canCraft(r) ? '' : 'disabled'}>Скрафтить</button></div>`;
   }
 
@@ -909,8 +917,8 @@ export class UI {
       ? `<button data-act="stick" data-id="${item.uid}">Наклеить</button>`
       : `<button data-act="equip" data-id="${item.uid}" ${on ? 'disabled' : ''}>${on ? 'Экипировано' : 'Экипировать'}</button>`;
     if (s.kind === 'weapon') actions += `<button data-act="charm" data-id="${item.uid}">Брелок</button>`;
-    actions += `<button data-act="sell" data-id="${item.uid}">Продать за ${this.eco.sellValue(s.id)} Gold</button>`;
-    if (s.kind !== 'sticker') {
+    if (!s.starter) actions += `<button data-act="sell" data-id="${item.uid}">Продать за ${this.eco.sellValue(s.id)} G</button>`;
+    if (s.kind !== 'sticker' && !s.starter) {
       actions += `<button data-act="dismantle" data-id="${item.uid}">` +
         `${this.dismantleArmed === item.uid ? 'Точно разобрать?' : `Разобрать (+${DISMANTLE_YIELD} фрагм.)`}</button>`;
     }
@@ -923,13 +931,13 @@ export class UI {
     const cases = CASES.filter((c) => this.eco.ownedCount(c.id) > 0).map((c) =>
       `<div class="card"><b>${c.name}</b><small>× ${this.eco.ownedCount(c.id)}</small>${caseIcon(c)}` +
       `<button data-act="contents" data-id="${c.id}">Посмотреть и открыть</button>` +
-      `<button data-act="sell-case" data-id="${c.id}">Продать за ${this.eco.caseSellValue(c.id)} Gold</button></div>`);
+      `<button data-act="sell-case" data-id="${c.id}">Продать за ${this.eco.caseSellValue(c.id)} G</button></div>`);
     const fragments = RARITIES.filter((r) => this.eco.data.fragments[r] > 0).map((r) => this.fragmentCard(r));
     const charms = (Object.keys(CHARMS) as CharmId[]).filter((id) => this.eco.charmCount(id) > 0).map((id) => {
       const c = CHARMS[id];
       return `<div class="card" style="--r:${RARITY_COLORS[c.rarity]}"><b>${c.name}</b><small>${c.rarity}</small>${charmIcon(id, 44)}` +
         `<small>× ${this.eco.charmCount(id)}</small>` +
-        `<button data-act="sell-charm" data-id="${id}">Продать за ${this.eco.charmSellValue(id)} Gold</button></div>`;
+        `<button data-act="sell-charm" data-id="${id}">Продать за ${this.eco.charmSellValue(id)} G</button></div>`;
     });
     const all = [...items, ...cases, ...fragments, ...charms];
     $('inventory').innerHTML = all.length
@@ -941,7 +949,7 @@ export class UI {
     const rarity = $<HTMLSelectElement>('f-rarity').value;
     const kind = $<HTMLSelectElement>('f-weapon').value;
     const list = SKINS
-      .filter((s) => (!rarity || s.rarity === rarity) && (!kind || s.kind === kind))
+      .filter((s) => !s.starter && (!rarity || s.rarity === rarity) && (!kind || s.kind === kind))
       .sort((a, b) => priceOf(a) - priceOf(b));
     $('market').innerHTML = list.length
       ? list.map((s) => card(s,
@@ -982,7 +990,7 @@ export class UI {
       close.disabled = false;
       const pattern = item.pattern === undefined ? '' : `, паттерн ${formatPattern(item.pattern)}`;
       const st = item.stattrak ? 'ST ' : '';
-      label.textContent = skin.caseId
+      label.textContent = skin.caseId || skin.charmId
         ? `${skin.name}: добавлен в инвентарь`
         : `${st}${skinTitle(skin)} (${skin.rarity}${pattern})`;
       label.style.color = RARITY_COLORS[skin.rarity];
@@ -1271,7 +1279,7 @@ export class UI {
       const names = [...(BUY_GRID[col.slot] ?? []), ...guns.filter((w) => w.slot === col.slot && !listed.includes(w.name)).map((w) => w.name)];
       const cells = names.map((name) => {
         const w = guns.find((g) => g.name === name);
-        const note = !w ? 'скоро' : free ? '' : `$${w.buyPrice}`;
+        const note = !w || free ? '' : `$${w.buyPrice}`;
         return `<button class="buy-item ${w && w.id === held ? 'active' : ''}" ${w ? `data-weapon="${w.id}"` : ''} ` +
           `${!w || money < w.buyPrice ? 'disabled' : ''}>${whiteIcon(w?.id, col.slot)}<span>${name}</span><small>${note}</small></button>`;
       }).join('');
