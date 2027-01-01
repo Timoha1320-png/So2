@@ -1,8 +1,8 @@
 // Меню разработчика: 5 быстрых нажатий на аватар в лобби -> ключ -> создание промокодов.
 // Сам ключ в коде не хранится: здесь только зашифрованная им подпись.
-import { CASES, SKINS, rewardLabel, saveCustomPromo, skinTitle } from './economy';
+import { CASES, SKINS, getSkin, priceDeltaOf, rewardLabel, saveCustomPromo, skinTitle } from './economy';
 import type { Economy } from './economy';
-import { CHARMS, RARITIES } from './types';
+import { CHARMS, RARITIES, STATTRAK_KINDS, STICKER_ART } from './types';
 import type { CharmId, PromoResult, Reward } from './types';
 
 const PUBLIC_KEY = 'BGQK9JLjDtYrLa0_bdaVyWn0olfqajncZY9KEw6J9ZouOQxQB7mklFCllZYGy_deistpITeVAW56ThBXs2UF3s0';
@@ -14,9 +14,8 @@ const STORE = 'standvibe-dev-codes';
 const PREFIX = 'SV1.';
 const ALGO = { name: 'ECDSA', namedCurve: 'P-256' } as const;
 const SIGN = { name: 'ECDSA', hash: 'SHA-256' } as const;
+// подписанные коды SV1.* больше не создаются; ранее выданные всё ещё принимаются
 
-const toB64 = (data: ArrayBuffer | Uint8Array): string =>
-  btoa(String.fromCharCode(...new Uint8Array(data))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const fromB64 = (text: string) =>
   Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
 const normalize = (name: string): string => name.trim().toUpperCase();
@@ -38,23 +37,15 @@ function saveCodes(codes: Record<string, Reward>): void {
   }
 }
 
-/** расшифровать ключ подписи; бросает ошибку, если ключ разработчика неверный */
-async function unlock(input: string): Promise<CryptoKey> {
+/** проверить ключ разработчика расшифровкой; бросает ошибку, если ключ неверный */
+async function unlock(input: string): Promise<void> {
   const secret = new TextEncoder().encode(normalize(input).replace(/[^A-Z0-9]/g, ''));
   const base = await crypto.subtle.importKey('raw', secret, 'PBKDF2', false, ['deriveKey']);
   const aes = await crypto.subtle.deriveKey(
     { name: 'PBKDF2', salt: fromB64(SALT), iterations: 250000, hash: 'SHA-256' },
     base, { name: 'AES-GCM', length: 256 }, false, ['decrypt'],
   );
-  const pkcs8 = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromB64(IV) }, aes, fromB64(LOCKED_KEY));
-  return crypto.subtle.importKey('pkcs8', pkcs8, ALGO, false, ['sign']);
-}
-
-/** длинный код, который сработает на любом устройстве */
-async function makeShareCode(key: CryptoKey, name: string, reward: Reward): Promise<string> {
-  const payload = new TextEncoder().encode(JSON.stringify({ n: name, r: reward }));
-  const signature = await crypto.subtle.sign(SIGN, key, payload);
-  return `${PREFIX}${toB64(payload)}.${toB64(signature)}`;
+  await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromB64(IV) }, aes, fromB64(LOCKED_KEY));
 }
 
 async function readShareCode(code: string): Promise<{ n: string; r: Reward } | null> {
@@ -90,6 +81,54 @@ const CSS = `
 #dev-modal .dev-row { width: 100%; display: flex; gap: 8px; justify-content: space-between; align-items: center; text-align: left; }
 `;
 
+/** оформление поверх интерфейса: без прямой покупки брелков, яркий StatTrak */
+const GAME_CSS = `
+[data-act="buy-charm"], #cases .shop-group:has([data-act="buy-charm"]) { display: none !important; }
+.card:has(> small[style*="ff8a1f"]) { outline: 2px solid #ff8a1f; box-shadow: 0 0 14px #ff8a1faa; }
+.price-delta { font-weight: 700; }
+`;
+
+/** дорисовывает формы новых стикеров и стрелки ▲/▼ на Рынке */
+function initDecorations(): void {
+  const art = new Map<string, string>();
+  for (const [id, body] of Object.entries(STICKER_ART)) {
+    const skin = getSkin(id);
+    if (!skin) continue;
+    const drawn = body.replaceAll('{a}', skin.colors[0]).replaceAll('{b}', skin.colors[1]);
+    art.set(skinTitle(skin), drawn); // карточки
+    art.set(skin.name, drawn); // рулетка
+  }
+
+  const decorate = (card: Element): void => {
+    const title = card.querySelector(':scope > b, :scope > span')?.textContent ?? '';
+    const drawn = art.get(title);
+    const icon = card.querySelector('svg.wicon');
+    if (drawn && icon) icon.innerHTML = drawn;
+
+    if (card.parentElement?.id !== 'market' || card.querySelector('.price-delta')) return;
+    const id = card.querySelector<HTMLElement>('button[data-act="buy"]')?.dataset.id;
+    if (!id) return;
+    const delta = priceDeltaOf(id);
+    const mark = document.createElement('small');
+    mark.className = 'price-delta';
+    mark.style.color = delta > 0 ? '#39ff6a' : delta < 0 ? '#ff5a5a' : '#9aa5b8';
+    mark.textContent = delta > 0 ? `▲ +${delta}%` : delta < 0 ? `▼ ${delta}%` : '• 0%';
+    card.appendChild(mark);
+  };
+
+  const selector = '.card, #strip .item';
+  const scan = (root: Element): void => {
+    if (root.matches(selector)) decorate(root);
+    root.querySelectorAll(selector).forEach(decorate);
+  };
+  new MutationObserver((changes) => {
+    for (const change of changes) {
+      change.addedNodes.forEach((node) => { if (node instanceof Element) scan(node); });
+    }
+  }).observe(document.body, { childList: true, subtree: true });
+  scan(document.body);
+}
+
 const STATUS = { used: 'Этот код уже использован', unknown: 'Код не найден', empty: 'Введите код' };
 
 const options = (list: [string, string][]): string =>
@@ -99,8 +138,9 @@ const escape = (text: string): string =>
 
 export function initDevMenu(eco: Economy): void {
   const style = document.createElement('style');
-  style.textContent = CSS;
+  style.textContent = CSS + GAME_CSS;
   document.head.appendChild(style);
+  initDecorations();
 
   const modal = document.createElement('div');
   modal.id = 'dev-modal';
@@ -109,7 +149,7 @@ export function initDevMenu(eco: Economy): void {
   document.body.appendChild(modal);
 
   /** живёт только до перезагрузки страницы */
-  let signKey: CryptoKey | null = null;
+  let unlocked = false;
 
   const el = <T extends HTMLElement = HTMLInputElement>(id: string) => modal.querySelector(`#${id}`) as T;
   const value = (id: string): string => el(id).value.trim();
@@ -134,13 +174,17 @@ export function initDevMenu(eco: Economy): void {
       field('dev-gold', 'Gold', number('dev-gold')) +
       field('dev-silver', 'Silver', number('dev-silver')) +
       field('dev-case', 'Кейс', select('dev-case', CASES.map((c) => [c.id, c.name]))) +
-      field('dev-skin', 'Скин', select('dev-skin', SKINS.map((s) => [s.id, `${skinTitle(s)} (${s.rarity})`]))) +
+      field('dev-skin', 'Скин', select('dev-skin', SKINS.filter((s) => !s.charmId).map((s) => [s.id, `${skinTitle(s)} (${s.rarity})`]))) +
       field('dev-charm', 'Брелок', select('dev-charm', Object.values(CHARMS).map((c) => [c.id, c.name]))) +
       field('dev-rarity', 'Фрагменты', select('dev-rarity', RARITIES.map((r) => [r, r]))) +
       field('dev-count', 'Сколько фрагм.', number('dev-count')) +
       `<button data-do="create">Создать</button><p id="dev-msg"></p>` +
-      `<textarea id="dev-out" readonly placeholder="Здесь появится код для друзей"></textarea>` +
+      `<textarea id="dev-out" readonly placeholder="Здесь появится промокод"></textarea>` +
       `<button data-do="copy">Скопировать код</button>` +
+      `<h3>Выдать StatTrak</h3>` +
+      field('dev-st', 'Скин', select('dev-st', SKINS.filter((s) => !s.starter && STATTRAK_KINDS.includes(s.kind))
+        .map((s) => [s.id, `${skinTitle(s)} (${s.rarity})`]))) +
+      `<button data-do="give-st">Выдать ST-версию</button><p id="dev-st-msg"></p>` +
       `<h3>Мои коды на этом устройстве</h3>` +
       (codes.length
         ? codes.map(([name, r]) => `<div class="dev-row"><span><b>${escape(name)}</b><br><small>${escape(rewardLabel(r))}</small></span>` +
@@ -155,14 +199,15 @@ export function initDevMenu(eco: Economy): void {
     if (!crypto.subtle) return void say('Нужен HTTPS (GitHub Pages) или localhost');
     say('Проверка...');
     try {
-      signKey = await unlock(value('dev-key'));
+      await unlock(value('dev-key'));
+      unlocked = true;
       showEditor();
     } catch {
       say('Неверный ключ');
     }
   }
 
-  async function create(): Promise<void> {
+  function create(): void {
     const name = value('dev-name');
     if (!/^[A-Za-zА-Яа-яЁё0-9_-]{3,24}$/.test(name)) return void say('Название: 3–24 буквы или цифры без пробелов');
     const reward: Reward = {};
@@ -173,14 +218,13 @@ export function initDevMenu(eco: Economy): void {
     if (value('dev-charm')) reward.charmId = value('dev-charm') as CharmId;
     if (value('dev-rarity') && amount('dev-count')) reward.fragments = { [value('dev-rarity')]: amount('dev-count') };
     if (!Object.keys(reward).length) return void say('Выберите, что давать за код');
-    if (!signKey) return showLogin();
+    if (!unlocked) return showLogin();
 
-    const share = await makeShareCode(signKey, name, reward);
     // убираем прежний код с тем же словом в другом регистре и сохраняем слово как введено
     saveCodes(Object.fromEntries(Object.entries(localCodes()).filter(([word]) => normalize(word) !== normalize(name))));
     saveCustomPromo(name, reward);
     showEditor();
-    el('dev-out').value = share;
+    el('dev-out').value = name;
     say(`Готово: ${name} = ${rewardLabel(reward)}`);
   }
 
@@ -207,7 +251,13 @@ export function initDevMenu(eco: Economy): void {
     if (!btn) return;
     switch (btn.dataset.do) {
       case 'login': void login(); break;
-      case 'create': void create(); break;
+      case 'create': create(); break;
+      case 'give-st': {
+        const id = value('dev-st');
+        el<HTMLElement>('dev-st-msg').textContent = id && eco.grantStatTrak(id)
+          ? `Выдано: ST ${skinTitle(getSkin(id)!)}` : 'Выберите скин';
+        break;
+      }
       case 'copy': void copy(); break;
       case 'try': void tryCode(); break;
       case 'delete': {
@@ -230,7 +280,7 @@ export function initDevMenu(eco: Economy): void {
     lastTap = now;
     if (taps < 5) return;
     taps = 0;
-    if (signKey) showEditor();
+    if (unlocked) showEditor();
     else showLogin();
     modal.hidden = false;
   });
