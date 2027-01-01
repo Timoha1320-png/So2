@@ -1,6 +1,6 @@
 import {
   CHARMS, CRAFT_COST, CROSSHAIR_COLORS, DISMANTLE_YIELD, FRAGMENT_PRICES, GLOVE_NAMES, GRENADES, HUD_BUTTONS, LAYOUT_SCALE,
-  MARKET_RULES, MAX_STICKER_SLOTS, RARITIES, RARITY_COLORS, STATTRAK_CHANCE, STATTRAK_KINDS, WEAPONS, emptyStats,
+  MARKET_RULES, MAX_STICKER_SLOTS, RARITIES, RARITY_COLORS, STATTRAK_KINDS, WEAPONS, emptyStats,
 } from './types';
 import type {
   ButtonLayout, CaseDef, CaseResult, CharmId, Crosshair, Currency, GloveModel, GrenadeId, Headgear, HudButtonId, HudLayout,
@@ -10,6 +10,10 @@ import type {
 
 const KEY = 'barkhan-save-v1'; // ключ не меняем, чтобы не потерять прогресс
 export const MARKET_FEE = 0.2;
+/** шанс StatTrak при выпадении из кейса */
+export const STATTRAK_DROP_CHANCE = 0.3;
+/** во сколько раз ST-версия дороже обычной */
+export const STATTRAK_PRICE = 2.5;
 export const XP_PER_LEVEL = 1000;
 export const MAX_STICKERS = MAX_STICKER_SLOTS;
 
@@ -439,7 +443,11 @@ export function marketLot(skinId: string): MarketLot {
   const span = MARKET_RULES.maxStock - MARKET_RULES.minStock + 1;
   return lots[skinId] ?? { stock: MARKET_RULES.minStock + (hash(`${skinId}:${epoch}`) % span), demand: 0 };
 }
-export const stockOf = (skinId: string): number => marketLot(skinId).stock;
+export const stockOf = (skinId: string, stattrak = false): number => marketLot(lotKey(skinId, stattrak)).stock;
+/** у ST-версии свой лот: иначе спрос на обычную накручивал бы цену ST */
+const lotKey = (skinId: string, stattrak: boolean): string => (stattrak ? `st:${skinId}` : skinId);
+/** бывает ли у скина StatTrak */
+export const canStatTrak = (s: Skin): boolean => !s.starter && STATTRAK_KINDS.includes(s.kind);
 /** миллисекунды до обновления рынка */
 export const marketRefreshIn = (): number => (currentEpoch() + 1) * MARKET_RULES.refreshMs - Date.now();
 
@@ -459,7 +467,8 @@ function livePrice(s: Skin, demand: number): number {
 }
 
 /** текущая цена на рынке */
-export const priceOf = (s: Skin): number => s.starter ? 0 : livePrice(s, marketLot(s.id).demand);
+export const priceOf = (s: Skin, stattrak = false): number => s.starter ? 0
+  : Math.round(livePrice(s, marketLot(lotKey(s.id, stattrak)).demand) * (stattrak ? STATTRAK_PRICE : 1));
 
 /** отклонение цены от базовой в процентах (стрелки ▲/▼) */
 export const priceDeltaOf = (skinId: string): number => {
@@ -844,7 +853,7 @@ function cleanMarket(m: Partial<MarketState> | undefined): MarketState {
   const lots: MarketState['lots'] = {};
   if (m?.epoch !== currentEpoch()) return { epoch: currentEpoch(), lots };
   for (const [id, lot] of Object.entries(m.lots ?? {})) {
-    if (getSkin(id) && lot) lots[id] = { stock: num(lot.stock), demand: Math.round(clamp(lot.demand, -3, 200, 0)) };
+    if (getSkin(id.replace(/^st:/, '')) && lot) lots[id] = { stock: num(lot.stock), demand: Math.round(clamp(lot.demand, -3, 200, 0)) };
   }
   return { epoch: m.epoch, lots };
 }
@@ -968,7 +977,7 @@ const newItem = (skinId: string, dropped = false): Item => {
   const item: Item = { uid: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), skinId, stickers: [] };
   const skin = getSkin(skinId);
   if (skin?.hasPattern) item.pattern = Math.floor(Math.random() * 1000);
-  if (dropped && skin && STATTRAK_KINDS.includes(skin.kind) && Math.random() < STATTRAK_CHANCE) {
+  if (dropped && skin && STATTRAK_KINDS.includes(skin.kind) && Math.random() < STATTRAK_DROP_CHANCE) {
     item.stattrak = true;
     item.kills = 0;
   }
@@ -1218,19 +1227,20 @@ export class Economy {
 
   // ---------- рынок (только Gold) ----------
   /** false: не хватает Gold или лот распродан */
-  buy(skinId: string): boolean {
+  buy(skinId: string, stattrak = false): boolean {
     const s = getSkin(skinId);
-    if (!s || s.starter || stockOf(s.id) <= 0 || !this.spend(priceOf(s), 'gold')) return false;
+    if (!s || s.starter || (stattrak && !canStatTrak(s))) return false;
+    if (stockOf(s.id, stattrak) <= 0 || !this.spend(priceOf(s, stattrak), 'gold')) return false;
     if (s.charmId) this.addCharm(s.charmId);
-    else this.data.items.push(newItem(s.id));
-    trade(s.id, 1);
+    else this.data.items.push(stattrak ? { ...newItem(s.id), stattrak: true, kills: 0 } : newItem(s.id));
+    trade(lotKey(s.id, stattrak), 1);
     this.commit();
     return true;
   }
 
-  sellValue(skinId: string): number {
+  sellValue(skinId: string, stattrak = false): number {
     const s = getSkin(skinId);
-    return s && !s.starter ? Math.max(1, Math.floor(priceOf(s) * (1 - MARKET_FEE))) : 0;
+    return s && !s.starter ? Math.max(1, Math.floor(priceOf(s, stattrak) * (1 - MARKET_FEE))) : 0;
   }
 
   /** предмет со StatTrak из меню разработчика */
@@ -1265,8 +1275,8 @@ export class Economy {
   sell(uid: string): boolean {
     const item = this.removeItem(uid);
     if (!item) return false;
-    this.data.gold += this.sellValue(item.skinId);
-    trade(item.skinId, -1);
+    this.data.gold += this.sellValue(item.skinId, item.stattrak);
+    trade(lotKey(item.skinId, !!item.stattrak), -1);
     this.commit();
     return true;
   }
