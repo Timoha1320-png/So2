@@ -6,7 +6,8 @@ export type GameMode = 'tdm' | 'defuse' | 'duel' | 'arms' | 'allies';
 export type GunId =
   | 'akr' | 'akr12' | 'm4' | 'm4a1' | 'm16' | 'val' | 'awm'
   | 'deagle' | 'fiveseven' | 'usp' | 'g22' | 'tec9' | 'mac10' | 'mallard'
-  | 'famas' | 'mp7' | 'mp5' | 'sm1014' | 'm40' | 'fnfal';
+  | 'famas' | 'mp7' | 'mp5' | 'sm1014' | 'm40' | 'fnfal'
+  | 'p350' | 'ump45' | 'fabm' | 'spas' | 'm60' | 'm110';
 export type KnifeId =
   | 'butterfly' | 'karambit' | 'm9' | 'sting' | 'daggers' | 'jkommando' | 'mantis'
   | 'kunai' | 'tanto' | 'kukri' | 'stiletto';
@@ -87,6 +88,13 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
   mp5: gun('mp5', 'MP5', 'smg', true, 25, 0.08, 30, 120, 2.0, 0.022, 0.007, 50, 0, 1400),
   sm1014: gun('sm1014', 'SM1014', 'shotgun', false, 16, 0.35, 7, 32, 2.8, 0.075, 0.04, 30, 0, 2000, 8),
   m40: gun('m40', 'M40', 'sniper', false, 90, 1.1, 5, 30, 2.8, 0.002, 0.045, 150, 25, 1700),
+  // имена совпадают с ячейками закупки
+  p350: gun('p350', 'P350', 'pistol', false, 36, 0.18, 13, 52, 1.9, 0.012, 0.018, 60, 60, 400),
+  ump45: gun('ump45', 'UMP45', 'smg', true, 30, 0.095, 25, 100, 2.2, 0.024, 0.01, 50, 0, 1200),
+  fabm: gun('fabm', 'FabM', 'shotgun', false, 20, 0.8, 8, 32, 3.0, 0.065, 0.05, 32, 0, 1700, 8),
+  spas: gun('spas', 'SPAS', 'shotgun', false, 18, 0.5, 8, 32, 2.9, 0.07, 0.045, 32, 0, 2200, 8),
+  m60: gun('m60', 'M60', 'shotgun', true, 30, 0.1, 100, 200, 4.5, 0.035, 0.012, 90, 55, 5200),
+  m110: gun('m110', 'M110', 'sniper', false, 72, 0.4, 10, 40, 3.0, 0.004, 0.035, 150, 28, 4200),
   butterfly: knife('butterfly', 'Butterfly'),
   karambit: knife('karambit', 'Karambit'),
   m9: knife('m9', 'M9 Bayonet'),
@@ -158,6 +166,8 @@ export interface Skin {
   glove?: GloveModel;
   /** это не скин, а кейс, выпавший из другого кейса */
   caseId?: string;
+  /** это не скин, а брелок из чарм-пака */
+  charmId?: CharmId;
   /** только для оружия и ножей */
   weapon?: WeaponId;
   /** только для агентов */
@@ -207,6 +217,8 @@ export interface CaseDef {
   skins?: string[];
   /** кейсы и боксы, которые тоже могут выпасть (Gift Box) */
   cases?: string[];
+  /** чарм-пак: из него выпадают только эти брелки */
+  charms?: CharmId[];
   /** тематический кейс стороны */
   side?: Side;
   colors: [string, string];
@@ -367,7 +379,9 @@ export const ANIM_TIME = { draw: 0.6, attack: 0.4, inspect: 3.2 } as const;
 
 // ---------- брелки ----------
 export type CharmId = 'dice' | 'skull' | 'star' | 'snowflake' | 'bullet' | 'heart' | 'crown'
-  | 'blackspot' | 'ochpochmak' | 'v2';
+  | 'blackspot' | 'ochpochmak' | 'v2'
+  | 'kitsune' | 'frostfir' | 'calavera' | 'champcup' | 'gear' | 'nightmoon' | 'syndmark' | 'preyclaw'
+  | 'sunny' | 'paraeye';
 export type CharmShape = 'cube' | 'sphere' | 'star' | 'crystal' | 'capsule' | 'heart' | 'crown';
 
 export interface CharmDef {
@@ -391,6 +405,16 @@ export const CHARMS: Record<CharmId, CharmDef> = {
   blackspot: { id: 'blackspot', name: 'Black Spot', rarity: 'Nameless', shape: 'sphere', colors: ['#3f3f46', '#84cc16'], price: 5000 },
   ochpochmak: { id: 'ochpochmak', name: 'Ochpochmak', rarity: 'Nameless', shape: 'crystal', colors: ['#eab308', '#a16207'], price: 5000 },
   v2: { id: 'v2', name: 'V2', rarity: 'Nameless', shape: 'cube', colors: ['#0f766e', '#5eead4'], price: 5000 },
+  kitsune: { id: 'kitsune', name: 'Кицунэ', rarity: 'Epic', shape: 'star', colors: ['#f97316', '#fff7ed'], price: 90 },
+  frostfir: { id: 'frostfir', name: 'Зимняя ель', rarity: 'Rare', shape: 'crystal', colors: ['#16a34a', '#e0f2fe'], price: 35 },
+  calavera: { id: 'calavera', name: 'Калавера', rarity: 'Epic', shape: 'sphere', colors: ['#fdf4ff', '#d946ef'], price: 90 },
+  champcup: { id: 'champcup', name: 'Кубок чемпиона', rarity: 'Legendary', shape: 'crown', colors: ['#facc15', '#fffbeb'], price: 250 },
+  gear: { id: 'gear', name: 'Шестерня', rarity: 'Rare', shape: 'cube', colors: ['#64748b', '#f97316'], price: 35 },
+  nightmoon: { id: 'nightmoon', name: 'Луна кошмара', rarity: 'Epic', shape: 'sphere', colors: ['#4c1d95', '#a3e635'], price: 90 },
+  syndmark: { id: 'syndmark', name: 'Знак Syndicate', rarity: 'Legendary', shape: 'crystal', colors: ['#dc2626', '#111827'], price: 250 },
+  preyclaw: { id: 'preyclaw', name: 'Коготь', rarity: 'Rare', shape: 'capsule', colors: ['#84cc16', '#1a2e05'], price: 35 },
+  sunny: { id: 'sunny', name: 'Солнышко', rarity: 'Rare', shape: 'star', colors: ['#fde047', '#fb923c'], price: 35 },
+  paraeye: { id: 'paraeye', name: 'Всевидящий глаз', rarity: 'Epic', shape: 'heart', colors: ['#0ea5e9', '#f0abfc'], price: 90 },
 };
 
 // ---------- фрагменты ----------
