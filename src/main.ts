@@ -320,6 +320,12 @@ const GUNS: Record<GunId, [number, number, [number, number, number] | null, bool
   mp5: [0.34, 0.12, [0.055, 0.17, 0.35], true, false],
   sm1014: [0.52, 0.36, null, true, false],
   m40: [0.66, 0.48, [0.08, 0.06, 0], true, true],
+  p350: [0.24, 0.05, null, false, false],
+  ump45: [0.36, 0.12, [0.055, 0.19, 0], true, false],
+  fabm: [0.54, 0.34, null, true, false],
+  spas: [0.5, 0.34, null, false, false],
+  m60: [0.6, 0.42, null, true, false],
+  m110: [0.64, 0.4, [0.08, 0.11, 0], true, true],
 };
 
 /** точка, вокруг которой крутится нож (в координатах модели) */
