@@ -87,7 +87,9 @@ export function buildAgent(look: Skin, team?: Team, gloves?: [string, string]): 
     part(0.45, 0.05, 0.35, 0, 1.45, 0, band);
   }
 
-  const head: THREE.Mesh[] = [part(0.27, 0.28, 0.26, 0, 1.72, 0, look.head === 'balaclava' ? suit : skin)];
+  // mask: чёрная балаклава под шлемом, капюшоном или арафаткой
+  const faceColor = look.head === 'balaclava' ? suit : look.mask ? black : skin;
+  const head: THREE.Mesh[] = [part(0.27, 0.28, 0.26, 0, 1.72, 0, faceColor)];
   const eyes = () => {
     head.push(part(0.2, 0.065, 0.02, 0, 1.75, 0.132, skin));
     head.push(part(0.18, 0.025, 0.02, 0, 1.755, 0.145, black));
@@ -97,10 +99,14 @@ export function buildAgent(look: Skin, team?: Team, gloves?: [string, string]): 
     dome.position.y = 1.79;
     group.add(dome);
     head.push(dome, part(0.34, 0.05, 0.3, 0, 1.8, -0.01, gear));
-    head.push(part(0.25, 0.07, 0.04, 0, 1.76, 0.14, suit)); // визор
+    if (look.mask) {
+      eyes(); // прорезь балаклавы, очки подняты на шлем
+      head.push(part(0.24, 0.06, 0.04, 0, 1.84, 0.18, black));
+    } else head.push(part(0.25, 0.07, 0.04, 0, 1.76, 0.14, suit)); // визор
   } else if (look.head === 'balaclava') {
     eyes();
   } else if (look.head === 'hood') {
+    if (look.mask) eyes();
     head.push(part(0.34, 0.1, 0.34, 0, 1.9, -0.01, suit));
     head.push(part(0.34, 0.34, 0.08, 0, 1.72, -0.15, suit));
     for (const x of [-0.16, 0.16]) head.push(part(0.05, 0.32, 0.28, x, 1.72, 0, suit));
