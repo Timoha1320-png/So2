@@ -8,6 +8,7 @@ import {
   ARMS_ORDER, DETAIL_PRESETS, KILLS_PER_LEVEL, MODES, RESOLUTION_PRESETS, TDM_TARGET, WEAPONS,
 } from './types';
 import type { GameMode, GunId, Team, WeaponId } from './types';
+import { initDevMenu } from './dev';
 import { UI } from './ui';
 
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
@@ -60,6 +61,7 @@ window.visualViewport?.addEventListener('resize', resize);
 applySettings();
 
 const ui = new UI(eco, startMatch, applySettings);
+initDevMenu(eco);
 
 // ---------- звук ----------
 let audio: AudioContext | null = null;
