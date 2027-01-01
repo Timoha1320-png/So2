@@ -5,7 +5,7 @@ import { Economy } from './economy';
 import { buildMap } from './map';
 import type { BombSite } from './map';
 import { ARMS_ORDER, KILLS_PER_LEVEL, TDM_TARGET, WEAPONS } from './types';
-import type { GameMode, Team, WeaponId } from './types';
+import type { GameMode, GunId, Team, WeaponId } from './types';
 import { UI } from './ui';
 
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
@@ -30,7 +30,9 @@ camera.rotation.order = 'YXZ';
 // оружие рисуется вторым проходом и не проваливается в стены
 const viewScene = new THREE.Scene();
 const viewCamera = new THREE.PerspectiveCamera(60, 1, 0.01, 10);
-viewScene.add(new THREE.HemisphereLight(0xffffff, 0x665544, 2.4));
+const viewSun = new THREE.DirectionalLight(0xffffff, 1.2);
+viewSun.position.set(-1, 2, 1);
+viewScene.add(new THREE.HemisphereLight(0xffffff, 0x665544, 2), viewSun);
 const viewModel = new THREE.Group();
 viewScene.add(viewModel);
 
@@ -67,6 +69,8 @@ let cooldown = 0;
 let reloading = 0;
 let recoil = 0;
 let aiming = false;
+let drawTime = 0;
+let attackTime = 9;
 const ammo = {} as Record<WeaponId, { ammo: number; reserve: number }>;
 
 // Defuse
@@ -97,9 +101,12 @@ function tracer(from: THREE.Vector3, to: THREE.Vector3): void {
   tracers.push({ line, life: 0.06 });
 }
 
-// ---------- оружие в руке ----------
-function skinMaterial(weapon: WeaponId): THREE.MeshLambertMaterial {
-  const [a, b] = eco.equippedSkin(weapon)?.colors ?? ['#4a4f58', '#2b2f36'];
+// ---------- модели оружия ----------
+const lambert = (color: number) => new THREE.MeshLambertMaterial({ color });
+
+function skinMaterial(weapon: WeaponId, repeat = 1): THREE.MeshLambertMaterial {
+  const fallback: [string, string] = WEAPONS[weapon].melee ? ['#c9ced8', '#8a909c'] : ['#4a4f58', '#2b2f36'];
+  const [a, b] = eco.equippedSkin(weapon)?.colors ?? fallback;
   const c = document.createElement('canvas');
   c.width = c.height = 64;
   const g = c.getContext('2d')!;
@@ -107,59 +114,214 @@ function skinMaterial(weapon: WeaponId): THREE.MeshLambertMaterial {
   g.fillRect(0, 0, 64, 64);
   g.strokeStyle = b;
   g.lineWidth = 7;
-  for (let x = -64; x < 64; x += 22) {
+  for (let x = -64; x <= 64; x += 32) {
     g.beginPath();
     g.moveTo(x, 0);
     g.lineTo(x + 64, 64);
     g.stroke();
   }
-  const map = new THREE.CanvasTexture(c);
-  map.colorSpace = THREE.SRGBColorSpace;
-  return new THREE.MeshLambertMaterial({ map });
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeat, repeat);
+  return new THREE.MeshLambertMaterial({ map: tex });
 }
 
-function buildViewModel(): void {
-  viewModel.children.forEach((o) => {
+function add(
+  parent: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.Material,
+  x = 0, y = 0, z = 0, rx = 0,
+): THREE.Mesh {
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.set(x, y, z);
+  mesh.rotation.x = rx;
+  parent.add(mesh);
+  return mesh;
+}
+
+const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
+
+/** Плоский клинок: x контура идёт вперёд (-Z), y вверх */
+function blade(points: (s: THREE.Shape) => void): THREE.ExtrudeGeometry {
+  const shape = new THREE.Shape();
+  points(shape);
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: 0.012, bevelEnabled: false });
+  geo.translate(0, 0, -0.006);
+  geo.rotateY(Math.PI / 2);
+  return geo;
+}
+
+function polygon(coords: number[][]): THREE.ExtrudeGeometry {
+  return blade((s) => {
+    s.moveTo(coords[0][0], coords[0][1]);
+    coords.slice(1).forEach(([x, y]) => s.lineTo(x, y));
+  });
+}
+
+interface Model { group: THREE.Group; handles: THREE.Group[]; }
+
+function buildWeapon(id: WeaponId): Model {
+  const group = new THREE.Group();
+  const handles: THREE.Group[] = [];
+  const dark = lambert(0x23252b);
+  const steel = lambert(0xaab0bc);
+
+  if (id === 'butterfly') {
+    const paint = skinMaterial(id, 5);
+    add(group, polygon([[0, -0.022], [0.2, -0.022], [0.27, 0.005], [0.2, 0.022], [0, 0.022]]), paint);
+    for (const side of [-1, 1]) {
+      const pivot = new THREE.Group(); // ось вращения у основания клинка
+      add(pivot, box(0.02, 0.018, 0.19), dark, 0, side * 0.016, 0.095);
+      add(pivot, box(0.024, 0.008, 0.13), paint, 0, side * 0.016, 0.095);
+      add(pivot, box(0.028, 0.022, 0.02), steel, 0, side * 0.016, 0.19);
+      group.add(pivot);
+      handles.push(pivot);
+    }
+  } else if (id === 'karambit') {
+    const paint = skinMaterial(id, 5);
+    add(group, blade((s) => {
+      s.moveTo(0, 0.025);
+      s.quadraticCurveTo(0.17, 0.07, 0.23, -0.11);
+      s.quadraticCurveTo(0.12, 0.005, 0, -0.022);
+    }), paint);
+    add(group, box(0.032, 0.048, 0.08), dark, 0, 0, 0.04);
+    add(group, box(0.03, 0.044, 0.07), dark, 0, -0.012, 0.105, 0.3);
+    const ring = add(group, new THREE.TorusGeometry(0.034, 0.01, 8, 20), steel, 0, -0.035, 0.17);
+    ring.rotation.y = Math.PI / 2;
+  } else if (id === 'm9') {
+    const paint = skinMaterial(id, 5);
+    add(group, polygon([
+      [0, -0.028], [0.23, -0.028], [0.3, 0.012], [0.22, 0.012], [0.19, 0.03],
+      [0.15, 0.03], [0.135, 0.018], [0.12, 0.03], [0.105, 0.018], [0.09, 0.03], [0, 0.03],
+    ]), paint);
+    add(group, box(0.03, 0.095, 0.018), steel, 0, 0.004, 0.008);
+    add(group, new THREE.TorusGeometry(0.018, 0.005, 6, 14), steel, 0, 0.062, 0.008);
+    add(group, new THREE.CylinderGeometry(0.022, 0.022, 0.13, 10), dark, 0, 0, 0.08, Math.PI / 2);
+    add(group, box(0.036, 0.055, 0.025), steel, 0, 0, 0.155);
+  } else if (id === 'daggers') {
+    const paint = skinMaterial(id, 5);
+    for (const x of [0, -0.3]) {
+      add(group, polygon([[0, -0.035], [0.08, -0.02], [0.17, 0], [0.08, 0.02], [0, 0.035]]), paint, x);
+      add(group, box(0.02, 0.025, 0.05), steel, x, 0, 0.02);
+      add(group, box(0.1, 0.03, 0.03), dark, x, 0, 0.055);
+    }
+  } else {
+    const paint = skinMaterial(id);
+    const length = id === 'awm' ? 0.75 : id === 'deagle' ? 0.26 : 0.5;
+    add(group, box(0.075, 0.1, length), paint, 0, 0, -length / 2 + 0.1);
+    add(group, box(0.035, 0.035, length * 0.6), dark, 0, 0.02, -length - 0.02);
+    add(group, box(0.05, 0.14, 0.07), id === 'akr' ? paint : dark, 0, -0.1, id === 'deagle' ? 0.07 : -0.1, id === 'akr' ? 0.35 : 0);
+    if (id !== 'deagle') add(group, box(0.07, 0.09, 0.18), paint, 0, -0.03, 0.18);
+    if (id === 'awm') add(group, box(0.05, 0.06, 0.24), dark, 0, 0.09, -0.12);
+    if (id === 'm4') add(group, box(0.03, 0.05, 0.14), dark, 0, 0.075, -0.08);
+  }
+  return { group, handles };
+}
+
+function dispose(root: THREE.Object3D): void {
+  root.traverse((o) => {
     const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
     const mat = mesh.material as THREE.MeshLambertMaterial;
     mesh.geometry.dispose();
     mat.map?.dispose();
     mat.dispose();
   });
+}
+
+let handles: THREE.Group[] = [];
+
+function buildViewModel(): void {
+  dispose(viewModel);
   viewModel.clear();
-
   const id = player.weapon;
-  const paint = skinMaterial(id);
-  const dark = new THREE.MeshLambertMaterial({ color: 0x23252b });
-  const part = (w: number, h: number, d: number, x: number, y: number, z: number, m: THREE.Material, rx = 0) => {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m.clone());
-    mesh.position.set(x, y, z);
-    mesh.rotation.x = rx;
-    viewModel.add(mesh);
-  };
-
-  part(0.09, 0.1, 0.16, 0, -0.09, 0.08, new THREE.MeshLambertMaterial({ color: 0xc98e62 })); // кисть
-  part(0.1, 0.1, 0.35, 0.04, -0.15, 0.3, new THREE.MeshLambertMaterial({ color: 0x2a3453 }), -0.25);
+  const model = buildWeapon(id);
+  handles = model.handles;
   if (WEAPONS[id].melee) {
-    part(0.04, 0.05, 0.16, 0, -0.02, 0.03, dark);
-    part(0.015, 0.07, 0.22, 0, 0.01, -0.15, paint);
-    part(0.015, 0.05, 0.12, 0, id === 'karambit' ? 0.07 : 0.01, -0.3, paint, id === 'karambit' ? 0.7 : 0);
-  } else {
-    const length = id === 'awm' ? 0.75 : id === 'deagle' ? 0.26 : 0.5;
-    part(0.075, 0.1, length, 0, 0, -length / 2 + 0.1, paint);
-    part(0.035, 0.035, length * 0.6, 0, 0.02, -length - 0.02, dark);
-    part(0.05, 0.14, 0.07, 0, -0.1, id === 'deagle' ? 0.07 : -0.1, id === 'akr' ? paint : dark, id === 'akr' ? 0.35 : 0);
-    if (id !== 'deagle') part(0.07, 0.09, 0.18, 0, -0.03, 0.18, paint);
-    if (id === 'awm') part(0.05, 0.06, 0.24, 0, 0.09, -0.12, dark);
-    if (id === 'm4') part(0.03, 0.05, 0.14, 0, 0.075, -0.08, dark);
+    model.group.rotation.set(0.15, 0.75, -0.2); // поворачиваем клинок плоскостью к камере
+    model.group.scale.setScalar(1.2);
+  }
+  viewModel.add(model.group);
+
+  const skin = lambert(0xc98e62);
+  const sleeve = lambert(0x2a3453);
+  add(viewModel, box(0.08, 0.08, 0.11), skin, 0.01, -0.07, 0.1);
+  add(viewModel, box(0.1, 0.1, 0.35), sleeve, 0.05, -0.14, 0.31, -0.25);
+  if (id === 'daggers') {
+    add(viewModel, box(0.08, 0.08, 0.11), skin, -0.24, -0.08, 0.06);
+    add(viewModel, box(0.1, 0.1, 0.35), sleeve, -0.28, -0.15, 0.27, -0.25);
   }
 }
+
+// ---------- оперативник в лобби ----------
+const HERO_Z = 24;
+const hero = new THREE.Group();
+hero.position.set(0, 0, HERO_Z);
+scene.add(hero);
+let heroYaw = -0.25;
+
+function buildHero(): void {
+  dispose(hero);
+  hero.clear();
+  const shirt = lambert(0xa94f30);
+  const pants = lambert(0x4a4b38);
+  const black = lambert(0x1c1d22);
+  const cloth = lambert(0xc9c6bd);
+  const skin = lambert(0xc98e62);
+
+  for (const side of [-1, 1]) {
+    add(hero, box(0.19, 0.78, 0.22), pants, side * 0.13, 0.5, 0);
+    add(hero, box(0.21, 0.14, 0.34), black, side * 0.13, 0.07, 0.04);
+    add(hero, box(0.15, 0.4, 0.17), shirt, side * 0.34, 1.28, 0.02, -0.25);
+    add(hero, box(0.12, 0.12, 0.34), skin, side * 0.28, 1.06, 0.18);
+    add(hero, box(0.12, 0.11, 0.12), black, side * 0.2, 1.08, 0.36);
+  }
+  add(hero, box(0.5, 0.1, 0.29), black, 0, 0.93, 0);
+  add(hero, box(0.54, 0.56, 0.3), shirt, 0, 1.26, 0);
+  add(hero, box(0.3, 0.22, 0.34), cloth, 0, 1.55, 0.01);
+  add(hero, box(0.27, 0.29, 0.27), cloth, 0, 1.74, 0);
+  add(hero, box(0.2, 0.06, 0.02), skin, 0, 1.76, 0.14);
+  add(hero, box(0.22, 0.04, 0.02), black, 0, 1.765, 0.152);
+  add(hero, new THREE.SphereGeometry(0.165, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), cloth, 0, 1.82, 0);
+
+  const guns: GunId[] = ['awm', 'akr', 'm4', 'deagle'];
+  const gun = buildWeapon(guns.find((g) => eco.equippedSkin(g)) ?? 'akr').group;
+  gun.position.set(0.14, 1.14, 0.36);
+  gun.rotation.set(-0.18, Math.PI / 2, 0, 'YXZ');
+  gun.scale.setScalar(1.15);
+  hero.add(gun);
+}
+buildHero();
+eco.onChange(buildHero);
+
+let heroTouch: { id: number; x: number } | null = null;
+const heroZone = $('hero-zone');
+heroZone.addEventListener('touchstart', (e) => {
+  const t = e.changedTouches[0];
+  heroTouch = { id: t.identifier, x: t.clientX };
+}, { passive: true });
+heroZone.addEventListener('touchmove', (e) => {
+  for (const t of Array.from(e.changedTouches)) {
+    if (!heroTouch || t.identifier !== heroTouch.id) continue;
+    heroYaw += (t.clientX - heroTouch.x) * 0.012;
+    heroTouch.x = t.clientX;
+  }
+}, { passive: true });
+
+// ---------- кнопка ножа ----------
+const knifeButton = document.createElement('button');
+knifeButton.id = 'btn-knife';
+knifeButton.className = 'act';
+knifeButton.style.cssText = 'left:calc(50% - 220px);bottom:calc(8px + var(--sab));width:56px;height:56px';
+$('hud').appendChild(knifeButton);
 
 function setWeapon(id: WeaponId): void {
   player.weapon = id;
   reloading = 0;
   cooldown = 0.3;
   aiming = false;
+  drawTime = 0;
+  attackTime = 9;
+  knifeButton.textContent = WEAPONS[id].melee ? 'Оружие' : 'Нож';
   buildViewModel();
 }
 
@@ -192,8 +354,10 @@ function spawn(a: Actor): void {
   setWeapon(player.weapon);
 }
 
-const armsWeapon = (a: Actor): WeaponId =>
-  ARMS_ORDER[Math.min(ARMS_ORDER.length - 1, Math.floor(a.kills / KILLS_PER_LEVEL))];
+function armsWeapon(a: Actor): WeaponId {
+  const id = ARMS_ORDER[Math.min(ARMS_ORDER.length - 1, Math.floor(a.kills / KILLS_PER_LEVEL))];
+  return a === player && WEAPONS[id].melee ? eco.data.knife : id;
+}
 
 function startMatch(m: GameMode): void {
   mode = m;
@@ -218,7 +382,9 @@ function startMatch(m: GameMode): void {
   planted = null;
   releaseAll();
   ui.showMatch();
+  hero.visible = false;
   $('btn-buy').hidden = mode === 'arms';
+  knifeButton.hidden = mode === 'arms';
   $('buy-menu').hidden = true;
   $('btn-use').hidden = true;
   playing = true;
@@ -392,6 +558,7 @@ function shoot(): void {
     a.ammo--;
   }
   cooldown = w.interval;
+  attackTime = 0;
 
   const spread = w.spread * (aiming ? 0.3 : player.weapon === 'awm' ? 12 : 1);
   camera.updateMatrixWorld();
@@ -431,6 +598,7 @@ function onButton(id: string): void {
   if (id === 'btn-jump' && freeze <= 0 && player.pos.y <= map.groundHeight(player.pos, 0.35) + 0.01) vy = 6.2;
   if (id === 'btn-reload') reload();
   if (id === 'btn-aim' && WEAPONS[player.weapon].zoomFov && reloading <= 0) aiming = !aiming;
+  if (id === 'btn-knife' && mode !== 'arms') setWeapon(WEAPONS[player.weapon].melee ? primary : eco.data.knife);
 }
 
 const hud = $('hud');
@@ -441,10 +609,6 @@ hud.addEventListener('touchstart', (e) => {
   for (const t of Array.from(e.changedTouches)) {
     const button = el.closest<HTMLElement>('.act');
     let role = '';
-    if (el.id === 'weapon-name') {
-      if (mode !== 'arms' && player.alive) setWeapon(WEAPONS[player.weapon].melee ? primary : eco.data.knife);
-      continue;
-    }
     if (button) {
       const id = button.id;
       role = id === 'btn-use' ? 'use' : id.startsWith('btn-fire') ? 'fire' : 'button';
@@ -471,7 +635,7 @@ hud.addEventListener('touchmove', (e) => {
       move.y = y;
       $('knob').style.transform = `translate(${x * 40}px, ${y * 40}px)`;
     } else if (role === 'look' || role === 'fire') {
-      const k = 0.005 * (camera.fov / 75);
+      const k = 0.005 * (camera.fov / 75) * eco.data.settings.sensitivity;
       yaw -= (t.clientX - p.x) * k;
       pitch = THREE.MathUtils.clamp(pitch - (t.clientY - p.y) * k, -1.45, 1.45);
       p.x = t.clientX;
@@ -494,17 +658,12 @@ hud.addEventListener('touchend', touchEnd);
 hud.addEventListener('touchcancel', touchEnd);
 
 document.addEventListener('touchmove', (e) => {
-  if (!(e.target as HTMLElement).closest('.scroll')) e.preventDefault();
+  if (!(e.target as HTMLElement).closest('.scroll, .box, input')) e.preventDefault();
 }, { passive: false });
 for (const type of ['gesturestart', 'gesturechange', 'dblclick', 'contextmenu']) {
   document.addEventListener(type, (e) => e.preventDefault(), { passive: false });
 }
 document.addEventListener('visibilitychange', releaseAll);
-
-const weaponLabel = $('weapon-name');
-weaponLabel.style.pointerEvents = 'auto';
-weaponLabel.style.padding = '0 10px';
-weaponLabel.style.textDecoration = 'underline';
 
 $('btn-buy').addEventListener('click', () => {
   if (!player.alive) return;
@@ -596,6 +755,37 @@ function update(dt: number): void {
   });
 }
 
+function animateViewModel(dt: number): void {
+  drawTime += dt;
+  attackTime += dt;
+  recoil = Math.max(0, recoil - dt * 8);
+  const knife = WEAPONS[player.weapon].melee;
+  const dip = reloading > 0 ? Math.sin((1 - reloading / WEAPONS[player.weapon].reload) * Math.PI) : 0;
+  const draw = 1 - Math.min(1, drawTime / 0.3); // подъём снизу
+  const swing = knife && attackTime < 0.35 ? Math.sin((attackTime / 0.35) * Math.PI) : 0;
+
+  viewModel.position.set(
+    (aiming ? 0.05 : 0.22) - swing * 0.18,
+    -0.18 - dip * 0.18 - draw * 0.25,
+    -0.45 - swing * 0.15 + (knife ? 0 : recoil * 0.07),
+  );
+  viewModel.rotation.set(
+    (knife ? -swing * 0.4 : recoil * 0.12) - dip * 0.7 - draw * 0.6,
+    swing * 0.8,
+    dip * 0.5 + swing * 0.5,
+  );
+
+  // бабочка: рукояти раскрываются при доставании и прокручиваются при ударе
+  if (handles.length === 2) {
+    const open = Math.min(1, Math.max(0, (drawTime - 0.12) / 0.45));
+    const flick = Math.min(1, attackTime / 0.4);
+    const fold = (1 - open) * Math.PI;
+    const spin = flick < 1 ? Math.sin(flick * Math.PI) * 2.2 : 0;
+    handles[0].rotation.x = -fold;
+    handles[1].rotation.x = fold + spin;
+  }
+}
+
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05);
@@ -610,23 +800,21 @@ renderer.setAnimationLoop(() => {
 
   const inMatch = !$('hud').hidden;
   const scoped = inMatch && aiming && player.weapon === 'awm';
+  hero.visible = !inMatch;
+  let fov = 40;
   if (inMatch) {
     camera.position.copy(player.pos).setY(player.pos.y + (player.alive ? 1.6 : 0.4));
     camera.rotation.set(pitch, yaw, 0);
-    const fov = aiming ? WEAPONS[player.weapon].zoomFov : 75;
-    if (camera.fov !== fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
+    fov = aiming ? WEAPONS[player.weapon].zoomFov : 75;
   } else {
-    const t = performance.now() * 0.00008;
-    camera.position.set(Math.sin(t) * 26, 16, Math.cos(t) * 26);
-    camera.lookAt(0, 0, 0);
+    bots.forEach((b) => (b.mesh.visible = false));
+    hero.rotation.y = heroYaw;
+    camera.position.set(0, 1.3, HERO_Z + 3.4);
+    camera.lookAt(0, 1.05, HERO_Z);
   }
+  if (camera.fov !== fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
   $('scope').hidden = !scoped;
-
-  recoil = Math.max(0, recoil - dt * 8);
-  const dip = reloading > 0 ? Math.sin((1 - reloading / WEAPONS[player.weapon].reload) * Math.PI) : 0;
-  const knife = WEAPONS[player.weapon].melee;
-  viewModel.position.set(aiming ? 0.05 : 0.22, -0.18 - dip * 0.18, -0.45 + (knife ? -recoil * 0.2 : recoil * 0.07));
-  viewModel.rotation.set((knife ? -recoil * 0.6 : recoil * 0.12) - dip * 0.7, knife ? recoil * 0.6 : 0, dip * 0.5);
+  animateViewModel(dt);
 
   renderer.clear();
   renderer.render(scene, camera);
