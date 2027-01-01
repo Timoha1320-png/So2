@@ -759,7 +759,10 @@ function buildWeapon(id: WeaponId, stickers: string[] = []): Model {
       break;
     }
     case 'butterfly':
-      add(body, polygon([[0, -0.022], [0.2, -0.022], [0.27, 0.005], [0.2, 0.022], [0, 0.022]]), paint);
+      const edge = new THREE.Group();
+      add(edge, polygon([[0, -0.022], [0.2, -0.022], [0.27, 0.005], [0.2, 0.022], [0, 0.022]]), paint);
+      body.add(edge);
+      // handles: [0] — в ладони, [1] — свободная рукоять, [2] — клинок; все на шарнире у основания клинка
       for (const side of [-1, 1]) {
         const pivot = new THREE.Group();
         add(pivot, box(0.02, 0.018, 0.19), dark, 0, side * 0.016, 0.095);
@@ -768,6 +771,7 @@ function buildWeapon(id: WeaponId, stickers: string[] = []): Model {
         body.add(pivot);
         handles.push(pivot);
       }
+      handles.push(edge);
       break;
     case 'karambit': {
       add(body, blade((s) => {
@@ -1140,7 +1144,7 @@ function buildViewModel(): void {
     model.group.rotation.set(0.15, 0.75, -0.2);
     model.group.scale.setScalar(1.2);
     rightArm = buildArm({ hand: 1, radius: 0.021, turn: model.group.quaternion.clone().multiply(ALONG_Z) });
-    rightRest.set(0, -0.004, 0.08).multiplyScalar(1.2).applyQuaternion(model.group.quaternion);
+    rightRest.set(0, -0.004, id === 'butterfly' ? 0.135 : 0.08).multiplyScalar(1.2).applyQuaternion(model.group.quaternion);
   } else {
     rightArm = buildArm({ hand: 1, radius: 0.029, turn: turnX(-0.25), trigger: true });
     rightRest.set(0, -0.09, 0.062);
@@ -2148,6 +2152,25 @@ function animateCharm(dt: number): void {
 
 interface Pose { pos: THREE.Vector3; rot: THREE.Euler; }
 
+/** доводчик: разгон по дуге, удар в упор и короткий отскок назад (за упор не заходит) */
+const latch = (t: number, from: number, to: number) => {
+  const u = clamp01((t - from) / (to - from));
+  return u < 0.8 ? ease(u / 0.8) : 1 - Math.sin(((u - 0.8) / 0.2) * Math.PI) * 0.05;
+};
+
+/** осмотр клинком на свет: время, крен вокруг клинка, поворот, наклон */
+const BLADE_INSPECT: number[][] = [
+  [0, 0, 0, 0],
+  [0.22, 1.1, 0.4, 0.1],
+  [0.44, 1.25, 0.5, 0.15],
+  [0.68, -1, 0.2, -0.08],
+  [0.86, -1.1, 0.25, -0.1],
+  [1, 0, 0, 0],
+];
+/** точка хвата, вокруг которой наклоняется клинок */
+const GRIP = new THREE.Vector3(0, 0, 0.08);
+const ringOffset = new THREE.Vector3();
+
 /** у каждого ножа свои движения: доставание, удар и осмотр */
 function animateKnife(m: Model, pose: Pose): void {
   const knife = player.weapon as KnifeId;
@@ -2159,22 +2182,22 @@ function animateKnife(m: Model, pose: Pose): void {
   const t = inspectTime < 0 ? 0 : clamp01(inspectTime / ANIM_TIME.inspect);
   const show = inspectTime < 0 ? 0 : seg(t, 0, 0.15) - seg(t, 0.85, 1);
 
+  // доставание: нож плавно поднимается из-под экрана
+  pose.pos.y -= left * 0.2;
+  pose.rot.x -= left * 0.35;
+
   if (style === 'dual') {
     m.spins.forEach((spin, hand) => {
       const dir = hand ? -1 : 1;
-      // удары по очереди правой и левой
+      // удары и выпады при осмотре по очереди правой и левой
       const stab = attackCount % 2 === hand ? hit : 0;
+      const lunge = hand ? bump(t, 0.34, 0.56) + bump(t, 0.76, 0.96) : bump(t, 0.12, 0.34) + bump(t, 0.56, 0.76);
+      const out = Math.max(stab, lunge);
       const holder = spin.parent!.parent!;
-      holder.position.set((hand ? -0.36 : 0) + dir * (-0.1 * stab - 0.08 * show), 0.05 * show, -0.17 * stab);
-      holder.rotation.set(-0.25 * stab, dir * 0.15 * show, dir * 0.4 * stab);
-      // крутятся по очереди, подлетают и встречаются крест-накрест
-      const air = bump(t, 0.12 + hand * 0.12, 0.52 + hand * 0.12);
-      spin.position.y = air * 0.1;
-      spin.rotation.set(
-        dir * TURN * 2 * left + TURN * 3 * seg(t, 0.1 + hand * 0.12, 0.54 + hand * 0.12),
-        dir * bump(t, 0.62, 0.92) * 1.3,
-        dir * TURN * seg(t, 0.66, 0.9),
-      );
+      holder.position.set((hand ? -0.36 : 0) - dir * 0.09 * out, 0.03 * out, -0.2 * out);
+      holder.rotation.set(-0.25 * out, dir * 0.1 * out, dir * 0.35 * out);
+      spin.position.y = 0;
+      spin.rotation.set(0, 0, 0);
     });
     return;
   }
@@ -2200,78 +2223,33 @@ function animateKnife(m: Model, pose: Pose): void {
   const pivot = PIVOTS[knife] ?? [0, 0, 0.07];
   spin.position.set(...pivot);
   spin.rotation.set(0, 0, 0);
-  const r = spin.rotation;
 
   if (style === 'flip') {
-    const open = seg(drawTime, 0.1, ANIM_TIME.draw);
-    const fold = (1 - open) * Math.PI;
-    const rightFlip = TURN * (seg(t, 0.05, 0.3) + seg(t, 0.55, 0.75));
-    const leftFlip = TURN * (seg(t, 0.3, 0.5) + seg(t, 0.75, 0.95));
-    m.handles[0].rotation.x = -fold - leftFlip;
-    m.handles[1].rotation.x = fold + rightFlip + (attackTime < ANIM_TIME.attack ? hit * 2.2 : 0);
-    r.z = TURN * seg(t, 0.4, 0.65);
-    r.y = show * 0.5;
-    spin.position.y += bump(t, 0.42, 0.7) * 0.09;
-  } else if (name === 'Fang') {
-    // двойной обратный хват: кольцо, переворот, снова кольцо
-    r.x = -TURN * left - TURN * 2 * seg(t, 0.06, 0.3) + TURN * 4 * seg(t, 0.55, 0.88);
-    r.y = bump(t, 0.28, 0.58) * Math.PI;
-    r.z = TURN * seg(t, 0.32, 0.54);
-  } else if (name === 'Scorpion') {
-    // кунай на цепи: выброс вперёд с вращением и возврат
-    const fly = bump(t, 0.2, 0.62);
-    spin.position.z -= fly * 0.4;
-    spin.position.y += fly * 0.06;
-    r.x = TURN * left - TURN * 3 * seg(t, 0.2, 0.62);
-    r.z = TURN * 2 * seg(t, 0.68, 0.94);
-  } else if (knife === 'karambit') {
-    r.x = TURN * left + TURN * 3 * seg(t, 0.08, 0.38) - TURN * 2 * seg(t, 0.68, 0.92);
-    r.z = show * 0.4 * Math.sin(t * TURN * 1.5);
-    r.y = bump(t, 0.38, 0.68) * 1.1;
-  } else if (knife === 'kunai') {
-    r.x = TURN * 2 * left + TURN * 4 * seg(t, 0.1, 0.45);
-    spin.position.y += bump(t, 0.52, 0.84) * 0.15;
-    r.z = TURN * 2 * seg(t, 0.52, 0.84);
-  } else if (knife === 'm9') {
-    // подброс с двумя оборотами
-    const air = clamp01((t - 0.42) / 0.34);
-    r.x = left * Math.PI + TURN * 2 * ease(air);
-    r.z = bump(t, 0.08, 0.42) * 1.5;
-    r.y = bump(t, 0.1, 0.42) * 0.8;
-    spin.position.y += Math.sin(air * Math.PI) * 0.18;
-  } else if (knife === 'tanto') {
-    // перекат вокруг клинка и строгий разворот
-    r.z = left * TURN + TURN * seg(t, 0.12, 0.34) - TURN * seg(t, 0.66, 0.86);
-    r.y = bump(t, 0.34, 0.66) * 1.5;
-    r.x = bump(t, 0.4, 0.6) * -0.5;
-  } else if (knife === 'kukri') {
-    // тяжёлый «вертолёт» плашмя
-    r.x = left * Math.PI * 1.5;
-    r.z = show * 1.3;
-    r.y = TURN * 2 * seg(t, 0.15, 0.6);
-    spin.position.y += bump(t, 0.15, 0.6) * 0.08;
-    r.x += TURN * seg(t, 0.66, 0.9);
-  } else if (knife === 'stiletto') {
-    r.y = TURN * left;
-    r.x = TURN * 5 * seg(t, 0.1, 0.5);
-    r.z = TURN * 2 * seg(t, 0.56, 0.86);
-    spin.position.y += bump(t, 0.56, 0.86) * 0.13;
-  } else if (knife === 'mantis') {
-    // восьмёрка
-    const w = seg(t, 0.1, 0.9) * TURN * 2;
-    spin.position.x += Math.sin(w) * 0.07 * show;
-    spin.position.y += Math.sin(w * 2) * 0.04 * show;
-    r.x = TURN * 2 * left + w;
-    r.z = Math.sin(w) * 0.9 * show;
-  } else if (knife === 'sting') {
-    // жезл: крутится плашмя и завершается выпадом
-    r.x = left * Math.PI;
-    r.y = TURN * 3 * seg(t, 0.1, 0.62);
-    r.z = bump(t, 0.1, 0.62) * 0.6;
-    spin.position.z -= bump(t, 0.68, 0.9) * 0.18;
+    const [held, free, edge] = m.handles;
+    const drawing = drawTime < ANIM_TIME.draw;
+    // свободная рукоять: 0° — прижата к той, что в ладони, 180° — раскрыта вперёд
+    const open = drawing
+      ? latch(draw, 0, 0.4) - latch(draw, 0.6, 1)
+      : latch(t, 0.06, 0.24) - latch(t, 0.3, 0.48) + latch(t, 0.54, 0.7) - latch(t, 0.82, 0.98);
+    // клинок: 180° — сложен в рукоять, 0° — раскрыт
+    const folded = drawing ? 1 - latch(draw, 0.2, 0.75) : latch(t, 0.62, 0.74) - latch(t, 0.74, 0.86);
+    // обе части идут по дуге над кулаком, а не сквозь пальцы
+    held.rotation.x = 0;
+    free.rotation.x = -Math.PI * open;
+    edge.rotation.x = Math.PI * folded;
+    pose.rot.z += show * 0.25;
+  } else if ((knife === 'karambit' && name !== 'Fang') || knife === 'kunai') {
+    // вращение только вокруг оси кольца: центр кольца стоит на месте
+    spin.rotation.x = drawTime < ANIM_TIME.draw ? TURN * seg(draw, 0.1, 0.9) : TURN * 3 * seg(t, 0.14, 0.86);
+    // кисть переходит к кольцу и чуть в сторону, чтобы клинок не проходил сквозь неё
+    const onRing = drawTime < ANIM_TIME.draw ? seg(draw, 0, 0.2) - seg(draw, 0.8, 1) : show;
+    ringOffset.set(0.055, pivot[1], pivot[2] - GRIP.z).multiplyScalar(1.2 * onRing).applyQuaternion(m.group.quaternion);
+    rightArm.position.add(ringOffset);
   } else {
-    r.x = left * Math.PI + TURN * seg(t, 0.2, 0.5);
-    r.z = TURN * seg(t, 0.55, 0.85);
+    // спокойный наклон вокруг рукояти: грани по очереди ловят свет
+    const [roll, turn, tip] = inspectTime < 0 ? [0, 0, 0] : sample(BLADE_INSPECT, t);
+    spin.rotation.set(tip, turn, roll);
+    spin.position.sub(GRIP).applyEuler(spin.rotation).add(GRIP);
   }
 }
 
@@ -2414,6 +2392,76 @@ function animateViewModel(dt: number): void {
   flash -= dt;
 }
 
+// ---------- наблюдение после смерти ----------
+let spectated: Bot | null = null;
+let spectatorYaw = 0;
+let spectatorPitch = 0;
+let spectatorSnap = true;
+
+const spectatorStyle = document.createElement('style');
+spectatorStyle.textContent = `
+#spectator { left: 50%; bottom: calc(34px + var(--sab)); transform: translateX(-50%); z-index: 7; display: flex; align-items: center;
+  gap: 10px; padding: 6px; white-space: nowrap; background: rgba(10,5,24,.85); border-radius: 6px; font-size: 13px; }
+#spectator[hidden] { display: none; }
+#spectator button { min-height: 44px; min-width: 76px; touch-action: manipulation; }
+#hud.spectating .act, #hud.spectating #crosshair { visibility: hidden; }`;
+document.head.appendChild(spectatorStyle);
+
+const spectatorBar = document.createElement('div');
+spectatorBar.id = 'spectator';
+spectatorBar.hidden = true;
+spectatorBar.innerHTML = '<button data-step="-1">&lt; Пред.</button><span></span><button data-step="1">След. &gt;</button>';
+$('hud').append(spectatorBar);
+
+/** следующий живой союзник по кругу от текущего */
+function nextMate(step: 1 | -1): Bot | null {
+  const from = spectated ? bots.indexOf(spectated) : step > 0 ? -1 : 0;
+  for (let i = 1; i <= bots.length; i++) {
+    const b = bots[(from + step * i + bots.length * 2) % bots.length];
+    if (b.team === 'ally' && b.alive) return b;
+  }
+  return null;
+}
+
+spectatorBar.addEventListener('pointerdown', (e) => {
+  const button = (e.target as HTMLElement).closest<HTMLElement>('button');
+  if (!button) return;
+  e.preventDefault();
+  spectated = nextMate(button.dataset.step === '1' ? 1 : -1);
+  spectatorSnap = true;
+});
+
+/** ставит камеру в глаза союзника; false — наблюдать не за кем */
+function updateSpectator(dt: number): boolean {
+  const watching = playing && !player.alive;
+  if (!watching) spectated = null;
+  else if (!spectated?.alive || !bots.includes(spectated)) {
+    spectated = nextMate(1);
+    spectatorSnap = true;
+  }
+  // модель того, чьими глазами смотрим, прячем
+  for (const b of bots) b.mesh.visible = b.alive && b !== spectated;
+  spectatorBar.hidden = !spectated;
+  $('hud').classList.toggle('spectating', watching);
+  if (!spectated) return false;
+
+  const label = `Наблюдение за: ${spectated.name}`;
+  const text = spectatorBar.querySelector('span')!;
+  if (text.textContent !== label) text.textContent = label;
+
+  // модель бота смотрит по +Z, камера — по -Z
+  const aim = spectated.target?.alive ? spectated.target.pos : null;
+  const heading = spectated.mesh.rotation.y + Math.PI;
+  const slope = aim ? Math.atan2(aim.y - spectated.pos.y, Math.hypot(aim.x - spectated.pos.x, aim.z - spectated.pos.z)) : 0;
+  const k = spectatorSnap ? 1 : Math.min(1, dt * 10);
+  spectatorYaw += Math.atan2(Math.sin(heading - spectatorYaw), Math.cos(heading - spectatorYaw)) * k;
+  spectatorPitch += (slope - spectatorPitch) * k;
+  spectatorSnap = false;
+  camera.position.copy(spectated.pos).setY(spectated.pos.y + 1.6);
+  camera.rotation.set(spectatorPitch, spectatorYaw, 0);
+  return true;
+}
+
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05);
@@ -2432,9 +2480,12 @@ renderer.setAnimationLoop(() => {
   const scoped = inMatch && aiming && WEAPONS[player.weapon].slot === 'sniper';
   hero.visible = !inMatch;
   let fov = 40;
-  if (inMatch) {
+  const spectating = inMatch && updateSpectator(dt);
+  if (spectating) {
+    fov = 75;
+  } else if (inMatch) {
     const bob = player.alive && !aiming ? Math.sin(bobPhase * 2) * 0.028 * bobAmount : 0;
-    camera.position.copy(player.pos).setY(player.pos.y + (player.alive ? 1.6 : 0.4) + bob);
+    camera.position.copy(player.pos).setY(player.pos.y + 1.6 + bob);
     camera.position.x += (Math.random() - 0.5) * shake * 0.12;
     camera.position.y += (Math.random() - 0.5) * shake * 0.12;
     camera.rotation.set(pitch, yaw, 0);
