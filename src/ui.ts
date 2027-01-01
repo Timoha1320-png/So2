@@ -1,15 +1,15 @@
 import {
-  CASES, CATALOG, MAX_STICKERS, PASS_REWARDS, SKINS, caseContents, customPromos, formatPattern, getSkin, itemTitle, levelReward, odds,
-  patternTransform, priceOf, rewardLabel, skinTitle,
+  CASES, CATALOG, MAX_STICKERS, PASS_REWARDS, SKINS, caseContents, customPromos, formatPattern, getSkin, itemTitle, levelReward, marketRefreshIn, odds,
+  patternTransform, priceDeltaOf, priceOf, rewardLabel, skinTitle, stockOf,
 } from './economy';
 import type { Economy } from './economy';
 import { redeemCode } from './dev';
 import {
-  BUY_COLUMNS, CHARMS, CRAFT_COST, CROSSHAIR_COLORS, DISMANTLE_YIELD, FRAGMENT_PRICES, HUD_BUTTONS, KILL_FLAG_LABELS, KIND_LABELS,
+  BUY_COLUMNS, BUY_GRENADES, CHARMS, CRAFT_COST, CROSSHAIR_COLORS, DISMANTLE_YIELD, FRAGMENT_PRICES, GRENADES, HUD_BUTTONS, KILL_FLAG_LABELS, KIND_LABELS,
   LAYOUT_SCALE, MODES, PATTERN_STYLE_LABELS, RARITIES, RARITY_COLORS, SIDES, WEAPONS, kdRatio, sideOfTeam,
 } from './types';
 import type {
-  ButtonLayout, CaseDef, CaseResult, CharmId, CharmShape, Crosshair, CrosshairColor, GameMode,
+  ButtonLayout, CaseDef, CaseResult, CharmId, CharmShape, Crosshair, CrosshairColor, GameMode, GrenadeId,
   HudButtonId, HudLayout, Item, KillEvent, KillFlag, ModeDef, PassReward, PatternStyle, Quality, Rarity, Side, Skin, WeaponId,
   Slot,
 } from './types';
@@ -117,6 +117,80 @@ function skinFill(
   };
 }
 
+const uid = (prefix: string): string => `${prefix}${++patternSeq}`;
+
+/** вертикальный или наклонный градиент: [позиция, цвет, прозрачность] */
+const linear = (id: string, stops: [number, string, number?][], x2 = 0, y2 = 1): string =>
+  `<linearGradient id="${id}" x1="0" y1="0" x2="${x2}" y2="${y2}">` +
+  stops.map(([o, c, a = 1]) => `<stop offset="${o}" stop-color="${c}" stop-opacity="${a}"/>`).join('') +
+  `</linearGradient>`;
+
+const radial = (id: string, stops: [number, string, number?][]): string =>
+  `<radialGradient id="${id}" cx=".35" cy=".3" r=".75">` +
+  stops.map(([o, c, a = 1]) => `<stop offset="${o}" stop-color="${c}" stop-opacity="${a}"/>`).join('') +
+  `</radialGradient>`;
+
+/** планка Пикатинни: [начало, верх корпуса, длина] */
+const RAILS: Partial<Record<WeaponId, [number, number, number]>> = {
+  akr: [42, 14, 24], akr12: [40, 9, 18], m4: [32, 9, 20], m4a1: [34, 9, 14], m16: [32, 8, 30], val: [32, 7, 20],
+  famas: [32, 7, 26], fnfal: [36, 10, 14], mp7: [34, 11, 28], mp5: [22, 13, 12], ump45: [26, 12, 42],
+  m60: [32, 12, 34], spas: [28, 13, 14], sm1014: [30, 13, 26], mac10: [28, 10, 38],
+};
+/** насечки затвора: [x, y, высота, количество] */
+const SERRATIONS: Partial<Record<WeaponId, [number, number, number, number]>> = {
+  deagle: [24, 10, 9, 6], fiveseven: [28, 12, 7, 5], usp: [28, 12, 7, 5], g22: [30, 12, 6, 5], tec9: [52, 13, 8, 5],
+  p350: [30, 11, 8, 5], akr: [27, 15, 7, 4], akr12: [24, 14, 8, 3], m4: [27, 14, 8, 4], m4a1: [27, 14, 8, 4],
+  m16: [26, 14, 7, 5], mac10: [56, 12, 9, 5], ump45: [62, 14, 8, 4], mp7: [64, 13, 8, 3],
+};
+/** окно выброса гильз: [x, y] */
+const PORTS: Partial<Record<WeaponId, [number, number]>> = {
+  akr: [42, 17], akr12: [46, 16], m4: [36, 17], m4a1: [34, 17], m16: [38, 17], val: [38, 17], famas: [22, 17],
+  fnfal: [28, 17], ump45: [34, 19], mac10: [36, 14], m60: [24, 16], awm: [32, 17], m40: [32, 17], m110: [30, 16],
+};
+/** линзы оптики: [левая, правая, центр по y] */
+const SCOPES: Partial<Record<WeaponId, [number, number, number]>> = {
+  awm: [28, 62, 9], m40: [32, 58, 9.5], m110: [34, 60, 8.5],
+};
+
+function gunDetails(weapon: WeaponId): { clipped: string; top: string } {
+  let clipped = '';
+  let top = '';
+  const serr = SERRATIONS[weapon];
+  if (serr) {
+    const [x, y, h, n] = serr;
+    for (let i = 0; i < n; i++) {
+      const at = x + i * 2.2;
+      clipped += `<path d="M${at + 1.4} ${y}l-1.4 ${h}" stroke="#000" stroke-opacity=".65" stroke-width=".9"/>` +
+        `<path d="M${at + 2.2} ${y}l-1.4 ${h}" stroke="#fff" stroke-opacity=".35" stroke-width=".5"/>`;
+    }
+  }
+  const port = PORTS[weapon];
+  if (port) {
+    const [x, y] = port;
+    clipped += `<rect x="${x}" y="${y}" width="8" height="3" rx="1.4" fill="#0b0b10" stroke="#fff" stroke-opacity=".4" stroke-width=".4"/>` +
+      `<rect x="${x + 1}" y="${y + 0.8}" width="4" height="1.2" rx=".6" fill="#d9a441"/>`;
+  }
+  const rail = RAILS[weapon];
+  if (rail) {
+    const [x, y, w] = rail;
+    top += `<rect x="${x}" y="${y - 0.9}" width="${w}" height="1.2" fill="#2b2a38"/>`;
+    for (let at = x; at + 1.8 <= x + w; at += 3) {
+      top += `<path d="M${at} ${y - 0.9}v-1.5h1.8v1.5Z" fill="#3d3b4e"/><path d="M${at} ${y - 2.4}h1.8" stroke="#cfc9e8" stroke-width=".4"/>`;
+    }
+  }
+  const scope = SCOPES[weapon];
+  if (scope) {
+    const [left, right, cy] = scope;
+    const glass = uid('lens');
+    top += `<defs>${radial(glass, [[0, '#f0fdff'], [0.35, '#38bdf8'], [0.75, '#6d28d9'], [1, '#08051a']])}</defs>` +
+      [left, right].map((cx) =>
+        `<ellipse cx="${cx}" cy="${cy}" rx="2.6" ry="3.8" fill="url(#${glass})" stroke="#15131f" stroke-width="1"/>` +
+        `<ellipse cx="${cx - 0.7}" cy="${cy - 1.4}" rx=".6" ry="1" fill="#fff" opacity=".9"/>`).join('') +
+      `<rect x="${(left + right) / 2 - 2.5}" y="${cy - 5.5}" width="5" height="3" rx=".8" fill="#262433" stroke="#8d86a8" stroke-width=".4"/>`;
+  }
+  return { clipped, top };
+}
+
 /** pattern — тот же номер 0–999, что и на 3D-модели */
 export function weaponIcon(
   weapon: WeaponId, colors: [string, string] = ['#8a8f9c', '#c3c8d4'], pattern?: number,
@@ -124,11 +198,150 @@ export function weaponIcon(
 ): string {
   const [body, accent, dark] = SHAPES[weapon];
   const { defs, fill } = skinFill(colors, style, glow, pattern);
+  const melee = WEAPONS[weapon].melee;
+  const [clip, shade, metal, shine, shadow] = [uid('c'), uid('s'), uid('m'), uid('h'), uid('o')];
+  const details = melee ? { clipped: '', top: '' } : gunDetails(weapon);
   return svg(
     defs +
-    `<path d="${dark}" fill="#1c1b26" stroke="#8d86a8" stroke-width=".6" fill-rule="evenodd"/>` +
-    `<path d="${body}" fill="${fill}" stroke="#0008" stroke-width=".8"/><path d="${accent}" fill="${glow ?? colors[1]}"/>`,
+    `<defs><clipPath id="${clip}"><path d="${body}"/></clipPath>` +
+    linear(shade, [[0, '#fff', 0.55], [0.3, '#fff', 0.1], [0.6, '#000', 0.05], [1, '#000', 0.6]]) +
+    linear(metal, [[0, '#6b6785'], [0.35, '#2d2b3d'], [1, '#0b0a12']]) +
+    linear(shine, [[0, '#fff', 0], [0.42, '#fff', 0], [0.5, '#fff', 0.75], [0.58, '#fff', 0], [1, '#fff', 0]], 1, 0.6) +
+    radial(shadow, [[0, '#000', 0.55], [1, '#000', 0]]) + `</defs>` +
+    // тень на «полу»
+    `<ellipse cx="50" cy="37" rx="42" ry="3" fill="url(#${shadow})"/>` +
+    // толщина: тот же силуэт, сдвинутый вниз
+    `<g transform="translate(.8 1.4)" fill="#05040a" opacity=".65"><path d="${dark}"/><path d="${body}"/></g>` +
+    `<path d="${dark}" fill="url(#${metal})" stroke="#a59dc4" stroke-width=".45" fill-rule="evenodd"/>` +
+    `<path d="${body}" fill="${fill}"/>` +
+    `<path d="${body}" fill="url(#${shade})"/>` +
+    `<g clip-path="url(#${clip})" fill="none">` +
+    // фаски: светлая сверху, тёмная снизу
+    `<path d="${body}" transform="translate(0 1)" stroke="#fff" stroke-opacity=".7" stroke-width=".9"/>` +
+    `<path d="${body}" transform="translate(0 -1.1)" stroke="#000" stroke-opacity=".55" stroke-width="1.4"/>` +
+    `<rect width="100" height="40" fill="url(#${shine})"/>` + details.clipped + `</g>` +
+    `<path d="${body}" fill="none" stroke="#000a" stroke-width=".7"/>` +
+    `<path d="${accent}" fill="${glow ?? colors[1]}" stroke="#0007" stroke-width=".4"/>` +
+    `<path d="${accent}" fill="url(#${shade})" opacity=".7"/>` +
+    details.top +
+    (melee ? `<path d="M86 17.5l1 2.5 2.5 1-2.5 1-1 2.5-1-2.5-2.5-1 2.5-1Z" fill="#fff" opacity=".85" clip-path="url(#${clip})"/>` : ''),
   );
+}
+
+// ---------- гранаты ----------
+/** значки без класса wicon: иначе dev.ts заменит рисунок своим плоским */
+const ART_STYLE = 'display:block;max-width:100%;height:auto;margin:0 auto;filter:drop-shadow(0 3px 3px rgba(0,0,0,.6))';
+const art = (cls: string, body: string, w: number, h: number, viewBox = '0 0 48 48'): string =>
+  `<svg class="${cls}" viewBox="${viewBox}" width="${w}" height="${h}" style="${ART_STYLE}" aria-hidden="true">${body}</svg>`;
+
+const GRENADE_BODIES: Record<GrenadeId, string> = {
+  he: 'M24 13C34 13 39 21 39 29S33 45 24 45 9 37 9 29 14 13 24 13Z',
+  flash: 'M15 13H33L35 16V42L32 45H16L13 42V16Z',
+  smoke: 'M13 15Q24 11 35 15V42Q24 47 13 42Z',
+};
+const GRENADE_RELIEF: Record<GrenadeId, string> = {
+  he: 'M10 24Q24 29 38 24M10 34Q24 39 38 34M24 13V45M16 15Q10 29 16 43M32 15Q38 29 32 43',
+  flash: 'M13 19H35M13 39H35M19 24v3M24 24v3M29 24v3M19 31v3M24 31v3M29 31v3',
+  smoke: 'M13 20Q24 24 35 20M13 38Q24 42 35 38',
+};
+
+export function grenadeIcon(id: GrenadeId, skin?: Skin, size = 56): string {
+  const colors: [string, string] = skin?.colors ?? (
+    id === 'he' ? ['#4d5d3a', '#a3a86b'] : id === 'flash' ? ['#64748b', '#e2e8f0'] : ['#475569', '#94a3b8']);
+  const { defs, fill } = skinFill(colors, skin?.style, skin?.glow);
+  const [shade, light, metal, clip] = [uid('gs'), uid('gl'), uid('gm'), uid('gc')];
+  const body = GRENADE_BODIES[id];
+  const trim = skin?.glow ?? colors[1];
+  return art('gicon',
+    defs + `<defs><clipPath id="${clip}"><path d="${body}"/></clipPath>` +
+    // цилиндрический объём: тёмные края, блик слева
+    linear(shade, [[0, '#000', 0.6], [0.28, '#fff', 0.4], [0.45, '#fff', 0.05], [0.8, '#000', 0.25], [1, '#000', 0.7]], 1, 0) +
+    radial(light, [[0, '#fff', 0.8], [0.4, '#fff', 0.1], [1, '#000', 0.35]]) +
+    linear(metal, [[0, '#f8fafc'], [0.5, '#94a3b8'], [1, '#334155']]) + `</defs>` +
+    `<ellipse cx="24" cy="45.5" rx="15" ry="2.2" fill="#000" opacity=".4"/>` +
+    `<path d="${body}" fill="${fill}"/><path d="${body}" fill="url(#${shade})"/><path d="${body}" fill="url(#${light})"/>` +
+    `<g clip-path="url(#${clip})" fill="none"><path d="${GRENADE_RELIEF[id]}" stroke="#000" stroke-opacity=".55" stroke-width="1.4"/>` +
+    `<path d="${GRENADE_RELIEF[id]}" transform="translate(.8 .8)" stroke="${trim}" stroke-opacity=".75" stroke-width=".7"/></g>` +
+    `<path d="${body}" fill="none" stroke="#0009" stroke-width="1"/>` +
+    // запал, рычаг и чека
+    `<path d="M19 7H29V14H19Z" fill="url(#${metal})" stroke="#1f2937" stroke-width=".7"/>` +
+    `<path d="M27 6L37 9 40 27 36 28 33 13 27 11Z" fill="url(#${metal})" stroke="#1f2937" stroke-width=".7"/>` +
+    `<rect x="20" y="3" width="8" height="5" rx="1.5" fill="url(#${metal})" stroke="#1f2937" stroke-width=".7"/>` +
+    `<circle cx="14" cy="8" r="5" fill="none" stroke="url(#${metal})" stroke-width="2"/><path d="M19 7h3" stroke="#cbd5e1" stroke-width="1.5"/>`,
+    size, size);
+}
+
+// ---------- стикеры ----------
+/** череп: общий для нескольких наклеек */
+const skull = (bone: string, eye: string): string =>
+  `<path d="M13 22a11 11 0 0 1 22 0q0 6-5 8v7H18v-7q-5-2-5-8Z" fill="${bone}" stroke="#111" stroke-width="1.2"/>` +
+  `<ellipse cx="19.500" cy="23" rx="3.600" ry="4" fill="#111"/><ellipse cx="28.500" cy="23" rx="3.600" ry="4" fill="#111"/>` +
+  `<circle cx="19.500" cy="23" r="1.400" fill="${eye}"/><circle cx="28.500" cy="23" r="1.400" fill="${eye}"/>` +
+  `<path d="M24 26l-2 4h4ZM21 33v4M24 33v4M27 33v4" stroke="#111" stroke-width="1" fill="#111"/>`;
+const crown = '<path d="M13 14l-1-10 7 5 5-7 5 7 7-5-1 10Z" fill="#fde047" stroke="#713f12" stroke-width="1.2"/>' +
+  '<circle cx="24" cy="10" r="1.800" fill="#ef4444"/><circle cx="17" cy="11" r="1.200" fill="#38bdf8"/><circle cx="31" cy="11" r="1.200" fill="#38bdf8"/>';
+const devil = '<path d="M9 7q2 9 9 9M39 7q-2 9-9 9" fill="none" stroke="#fde68a" stroke-width="4" stroke-linecap="round"/>' +
+  '<path d="M12 23q0-11 12-11t12 11q-2 14-12 18-10-4-12-18Z" fill="#ef4444" stroke="#450a0a" stroke-width="1.5"/>' +
+  '<path d="M16 20l7 4-6 2ZM32 20l-7 4 6 2Z" fill="#fde047"/><path d="M17 30q7 8 14 0l-3 2-2-1-2 2-2-2-2 1Z" fill="#fff"/>';
+const bat = '<path d="M2 16q9-2 13 5 3-3 5-1l1-7 3 4 3-4 1 7q2-2 5 1 4-7 13-5-6 5-5 14-5-4-8 0-3-2-4 1l-5 9-5-9q-1-3-4-1-3-4-8 0 1-9-5-14Z" fill="#1e1033" stroke="#a3e635" stroke-width="1.2"/>' +
+  '<circle cx="21.500" cy="21" r="1.500" fill="#f87171"/><circle cx="26.500" cy="21" r="1.500" fill="#f87171"/>';
+const santa = '<circle cx="24" cy="26" r="11" fill="#fcd9b6"/>' +
+  '<path d="M12 20q4-18 20-14 7 3 9 13l-6-3v4Z" fill="#dc2626" stroke="#450a0a"/><circle cx="41" cy="20" r="3.500" fill="#fff"/>' +
+  '<rect x="11" y="17" width="26" height="5" rx="2.500" fill="#fff"/><path d="M16 23l7 3M32 23l-7 3" stroke="#111" stroke-width="2"/>' +
+  '<circle cx="20" cy="27" r="1.600" fill="#111"/><circle cx="28" cy="27" r="1.600" fill="#111"/>' +
+  '<path d="M13 29q3 5 11 2 8 3 11-2 1 14-11 16-12-2-11-16Z" fill="#fff" stroke="#cbd5e1"/><path d="M20 36q4 3 8 0" stroke="#7f1d1d" stroke-width="1.500" fill="none"/>';
+const flames = '<path d="M7 35Q2 24 11 14q0 8 5 9-3-13 9-21-2 10 6 15 2-4 2-8 12 11 8 26-4 11-17 11T7 35Z" fill="#f97316" stroke="#7f1d1d" stroke-width="1.2"/>' +
+  '<path d="M13 37q-4-9 4-15 0 6 4 7-1-9 6-13 0 8 6 11 2-2 2-5 6 9 1 17-5 7-12 6-8-1-11-8Z" fill="#fde047"/>';
+
+const STICKER_DRAWINGS: Record<string, string> = {
+  goldskull: crown + skull('#fbbf24', '#fff'),
+  punisher: skull('#f8fafc', '#111').replace('M21 33v4', 'M18 33v8h12v-8M21 33v8'),
+  infernalskull: flames + skull('#fff7ed', '#ef4444'),
+  metalrat: '<circle cx="12" cy="15" r="8" fill="#94a3b8" stroke="#1e293b"/><circle cx="36" cy="15" r="8" fill="#94a3b8" stroke="#1e293b"/>' +
+    '<circle cx="12" cy="15" r="4" fill="#f9a8d4"/><circle cx="36" cy="15" r="4" fill="#f9a8d4"/>' +
+    '<path d="M11 22q13-14 26 0l-7 14-6 7-6-7Z" fill="#cbd5e1" stroke="#1e293b" stroke-width="1.5"/>' +
+    '<path d="M16 23l6 3M32 23l-6 3" stroke="#111" stroke-width="1.5"/><circle cx="19" cy="27" r="2" fill="#ef4444"/><circle cx="29" cy="27" r="2" fill="#ef4444"/>' +
+    '<circle cx="24" cy="39" r="2.500" fill="#111"/><path d="M19 37L5 34M19 39L6 42M29 37l14-3M29 39l13 3" stroke="#f1f5f9" stroke-width=".8"/>' +
+    '<path d="M22 41h4v4h-4Z" fill="#fff"/>',
+  z9mask: '<path d="M10 20Q11 6 24 6t14 14l-4 17-10 7-10-7Z" fill="#3f4a2f" stroke="#111" stroke-width="1.5"/>' +
+    '<circle cx="17" cy="21" r="6" fill="#67e8f9" stroke="#111" stroke-width="2"/><circle cx="31" cy="21" r="6" fill="#67e8f9" stroke="#111" stroke-width="2"/>' +
+    '<path d="M14 19l4-3M28 19l4-3" stroke="#fff" stroke-width="1.5"/>' +
+    '<circle cx="24" cy="35" r="7" fill="#1f2937" stroke="#94a3b8" stroke-width="1.500"/><path d="M19 33h10M19 36h10M21 39h6" stroke="#94a3b8"/>',
+  snowqueen: '<path d="M11 20q-3 16 2 24l7-6ZM37 20q3 16-2 24l-7-6Z" fill="#bae6fd"/>' +
+    '<path d="M14 24q0-12 10-12t10 12q0 12-10 17-10-5-10-17Z" fill="#f0f9ff" stroke="#0369a1" stroke-width="1.200"/>' +
+    '<path d="M11 17l2-11 5 7 6-12 6 12 5-7 2 11-13-3Z" fill="#7dd3fc" stroke="#0c4a6e"/><circle cx="24" cy="10" r="2" fill="#fff"/>' +
+    '<path d="M17 25q3-3 5 0M26 25q3-3 5 0" stroke="#0c4a6e" stroke-width="1.500" fill="none"/><path d="M20 33q4 3 8 0-4-2-8 0Z" fill="#2563eb"/>',
+  neoncolor: '<path d="M29 2L8 27h12l-4 19 24-28H27Z" fill="#fde047" stroke="#22d3ee" stroke-width="3" stroke-linejoin="round"/>' +
+    '<path d="M27 8L15 24h10l-3 12 11-15H23Z" fill="#fff" opacity=".7"/>',
+  radiateheat: flames + '<circle cx="24" cy="34" r="5" fill="#fff"/>',
+  devilish: devil,
+  imp: devil,
+  hurryghost: '<path d="M3 19h10M2 26h9M5 33h8" stroke="#e0e7ff" stroke-width="2" stroke-linecap="round"/>' +
+    '<path d="M13 42V21a13 13 0 0 1 26 0v21l-5-4-4 5-4-5-4 5-4-5Z" fill="#f8fafc" stroke="#4338ca" stroke-width="1.500"/>' +
+    '<ellipse cx="22" cy="21" rx="3" ry="4" fill="#1e1b4b"/><ellipse cx="32" cy="21" rx="3" ry="4" fill="#1e1b4b"/><ellipse cx="27" cy="30" rx="3" ry="4" fill="#1e1b4b"/>',
+  batrider: bat,
+  wing: bat,
+  madsanta: santa,
+  santa,
+  acid: skull('#a3e635', '#fef9c3') + '<path d="M13 35q3 6 0 9-3-3 0-9ZM36 33q3 7 0 10-3-3 0-10Z" fill="#a3e635"/>',
+  ammo: '<path d="M16 22Q16 7 24 3q8 4 8 19Z" fill="#f9a8d4" stroke="#831843" stroke-width="1.200"/>' +
+    '<path d="M16 22h16v20H16ZM14 42h20v4H14Z" fill="#fbbf24" stroke="#713f12" stroke-width="1.200"/>' +
+    '<circle cx="21" cy="29" r="1.800" fill="#111"/><circle cx="27" cy="29" r="1.800" fill="#111"/><path d="M20 34q4 4 8 0" stroke="#111" stroke-width="1.500" fill="none"/>',
+};
+
+export function stickerIcon(skin: Skin, size = 56): string {
+  const drawing = STICKER_DRAWINGS[skin.id.replace('sticker-', '')] ??
+    '<path d="M24 9l4 11 12 1-9 7 3 12-10-7-10 7 3-12-9-7 12-1Z" fill="#fff"/>';
+  const [back, gloss] = [uid('sb'), uid('sg')];
+  const [a, b] = skin.colors;
+  return art('sicon',
+    `<defs>${radial(back, [[0, b], [0.45, a], [1, '#0b0a12']])}` +
+    `${linear(gloss, [[0, '#fff', 0.55], [0.45, '#fff', 0.08], [0.5, '#fff', 0]])}</defs>` +
+    // вырубная наклейка с белой кромкой
+    `<circle cx="24" cy="24" r="23" fill="url(#${back})" stroke="#fff" stroke-width="2"/>` +
+    `<g transform="translate(3.600 3.600) scale(.85)">${drawing}</g>` +
+    `<path d="M4 20Q8 3 24 3t20 17Q24 12 4 20Z" fill="url(#${gloss})"/>`,
+    size, size);
 }
 
 const CHARM_PATHS: Record<CharmShape, string> = {
@@ -150,6 +363,7 @@ export function charmIcon(id: CharmId, size = 28): string {
 function itemArt(s: Skin, pattern?: number): string {
   const [a, b] = s.colors;
   if (s.weapon) return weaponIcon(s.weapon, s.colors, pattern, s.style, s.glow);
+  if (s.grenade) return grenadeIcon(s.grenade, s);
   if (s.charmId) return charmIcon(s.charmId, 44);
   if (s.caseId) return caseIcon(CASES.find((c) => c.id === s.caseId)!);
   if (s.fragment) {
@@ -162,7 +376,7 @@ function itemArt(s: Skin, pattern?: number): string {
   if (s.kind === 'agent') {
     return svg(`<circle cx="50" cy="13" r="10" fill="${a}"/><path d="M28 40q2-18 22-18t22 18Z" fill="${a}"/><path d="M40 28h20v12H40Z" fill="${b}"/><path d="M43 11h14v5H43Z" fill="${b}"/>`);
   }
-  return svg(`<circle cx="50" cy="20" r="18" fill="${a}" stroke="#fff" stroke-width="2"/><path d="M50 8l4 8 9 1-7 6 2 9-8-5-8 5 2-9-7-6 9-1Z" fill="${b}"/>`);
+  return stickerIcon(s);
 }
 
 export function caseIcon(def: CaseDef): string {
@@ -329,6 +543,7 @@ export class UI {
     this.fillFilters();
     this.renderSettings();
     eco.onChange(() => this.render());
+    this.watchMarket();
     this.render();
   }
 
@@ -439,7 +654,6 @@ export class UI {
       case 'craft': this.craft(id as Rarity); break;
       case 'buy-fragment': this.eco.buyFragments(id as Rarity); break;
       case 'charm': this.openCharms(id); break;
-      case 'buy-charm': this.eco.buyCharm(id as CharmId); break;
     }
   }
 
@@ -659,16 +873,19 @@ export class UI {
       (item.charm
         ? `<p>${charmIcon(item.charm)} Сейчас: ${CHARMS[item.charm].name}</p><button data-act="detach">Снять</button>`
         : '<p>Брелок не надет</p>') +
-      `<div class="grid" style="width:100%">` +
-      (Object.keys(CHARMS) as CharmId[]).map((id) => {
-        const c = CHARMS[id];
-        const n = this.eco.charmCount(id);
-        const button = n
-          ? `<button data-act="attach" data-id="${id}">Повесить (${n})</button>`
-          : `<button data-act="buy-charm" data-id="${id}" ${this.eco.data.gold < c.price ? 'disabled' : ''}>Купить за ${c.price} Gold</button>`;
-        return `<div class="card" style="--r:${RARITY_COLORS[c.rarity]}"><b>${c.name}</b><small>${c.rarity}</small>${charmIcon(id, 44)}${button}</div>`;
-      }).join('') +
-      `</div><button data-close>Закрыть</button></div>`;
+      this.ownedCharmsGrid() +
+      `<button data-close>Закрыть</button></div>`;
+  }
+
+  /** только брелки из инвентаря: купить новые можно на Рынке */
+  private ownedCharmsGrid(): string {
+    const owned = (Object.keys(CHARMS) as CharmId[]).filter((id) => this.eco.charmCount(id) > 0);
+    if (!owned.length) return '<p>Свободных брелков нет. Их можно купить на Рынке или выбить из чарм-пака.</p>';
+    return `<div class="grid" style="width:100%">` + owned.map((id) => {
+      const c = CHARMS[id];
+      return `<div class="card" style="--r:${RARITY_COLORS[c.rarity]}"><b>${c.name}</b><small>${c.rarity}</small>${charmIcon(id, 44)}` +
+        `<button data-act="attach" data-id="${id}">Повесить (${this.eco.charmCount(id)})</button></div>`;
+    }).join('') + `</div>`;
   }
 
   // ---------- крафт ----------
@@ -888,13 +1105,7 @@ export class UI {
     $('cases').innerHTML =
       section('gold', 'Кейсы за Gold', byCurrency(true)) +
       section('silver', 'Кейсы и боксы за Silver', byCurrency(false)) +
-      section('', 'Фрагменты поштучно', RARITIES.map((r) => this.fragmentCard(r, true)).join('')) +
-      section('', 'Брелки', (Object.keys(CHARMS) as CharmId[]).map((id) => {
-        const c = CHARMS[id];
-        return `<div class="card" style="--r:${RARITY_COLORS[c.rarity]}"><b>${c.name}</b><small>${c.rarity}</small>${charmIcon(id, 44)}` +
-          `<button data-act="buy-charm" data-id="${id}" ${this.eco.data.gold < c.price ? 'disabled' : ''}>Купить за ${c.price} Gold</button>` +
-          `<small>В коллекции: ${this.eco.charmCount(id)}</small></div>`;
-      }).join(''));
+      section('', 'Фрагменты поштучно', RARITIES.map((r) => this.fragmentCard(r, true)).join(''));
   }
 
   /** счётчик одной редкости: купить 1 штуку или создать скин */
@@ -910,8 +1121,10 @@ export class UI {
     const s = getSkin(item.skinId) as Skin;
     const on = this.eco.isEquipped(item.uid) && (s.kind !== 'knife' || this.eco.data.knife === s.weapon);
     const stickers = (item.stickers ?? [])
-      .map((id) => `<i style="display:inline-block;width:14px;height:14px;border-radius:50%;background:${getSkin(id)?.colors[0]}"></i>`)
-      .join(' ');
+      .map((id) => {
+        const sticker = getSkin(id);
+        return sticker ? `<span title="${sticker.name}">${stickerIcon(sticker, 22)}</span>` : '';
+      }).join('');
     const charm = item.charm ? charmIcon(item.charm, 20) : '';
     let actions = s.kind === 'sticker'
       ? `<button data-act="stick" data-id="${item.uid}">Наклеить</button>`
@@ -952,10 +1165,33 @@ export class UI {
       .filter((s) => !s.starter && (!rarity || s.rarity === rarity) && (!kind || s.kind === kind))
       .sort((a, b) => priceOf(a) - priceOf(b));
     $('market').innerHTML = list.length
-      ? list.map((s) => card(s,
-          `<button data-act="buy" data-id="${s.id}" ${this.eco.data.gold < priceOf(s) ? 'disabled' : ''}>Купить за ${priceOf(s)} Gold</button>` +
-          `<small>Продажа: ${this.eco.sellValue(s.id)} Gold</small>`)).join('')
+      ? list.map((s) => this.marketCard(s)).join('')
       : '<p>Таких предметов нет. Измените фильтры.</p>';
+  }
+
+  private marketCard(s: Skin): string {
+    const price = priceOf(s);
+    const stock = stockOf(s.id);
+    const delta = priceDeltaOf(s.id);
+    const color = delta > 0 ? '#39ff6a' : delta < 0 ? '#ff5a5a' : '#9aa5b8';
+    const arrow = delta > 0 ? `▲ +${delta}%` : delta < 0 ? `▼ ${delta}%` : '• 0%';
+    // классы stock и price-delta: dev.ts и economy.ts не дорисуют их повторно
+    return card(s,
+      `<small class="stock" style="color:${stock ? '#c8c2e6' : '#ff5a5a'}">${stock ? `Осталось: ${stock} шт.` : 'Распродано'}</small>` +
+      `<small class="price-delta" style="color:${color};font-weight:700">${arrow}</small>` +
+      `<button data-act="buy" data-id="${s.id}" ${!stock || this.eco.data.gold < price ? 'disabled' : ''}>` +
+      `${stock ? `Купить за ${price} Gold` : 'Распродано'}</button>` +
+      `<small>Продажа: ${this.eco.sellValue(s.id)} Gold</small>`);
+  }
+
+  /** перерисовывает Рынок, когда начинается новое окно обновления */
+  private watchMarket(): void {
+    let left = marketRefreshIn();
+    window.setInterval(() => {
+      const next = marketRefreshIn();
+      if (next > left) this.renderMarket();
+      left = next;
+    }, 5000);
   }
 
   // ---------- рулетка ----------
@@ -1257,7 +1493,10 @@ export class UI {
   }
 
   /** 5 колонок по классам оружия, баланс слева вверху, союзники слева */
-  toggleBuyMenu(money: number, onBuy: (w: WeaponId) => void, current?: WeaponId): void {
+  /** onGrenade списывает деньги и выдаёт гранату; false — покупка не прошла. Без него гранаты неактивны */
+  toggleBuyMenu(
+    money: number, onBuy: (w: WeaponId) => void, current?: WeaponId, onGrenade?: (id: GrenadeId) => boolean,
+  ): void {
     const menu = $('buy-menu');
     menu.hidden = !menu.hidden;
     if (menu.hidden) return;
@@ -1286,17 +1525,28 @@ export class UI {
       return `<section class="buy-col"><h3>${col.name}</h3><div class="buy-list scroll">${cells}</div></section>`;
     }).join('');
 
+    const grenadeCells = BUY_GRENADES.map((id) => {
+      const g = GRENADES[id];
+      const skin = this.eco.equippedGrenadeSkin(id);
+      const note = !onGrenade ? 'скоро' : free ? '' : `$${g.buyPrice}`;
+      return `<button class="buy-item" data-grenade="${id}" ${!onGrenade || money < g.buyPrice ? 'disabled' : ''}>` +
+        `${grenadeIcon(id, skin, 40)}<span>${g.name}</span><small>${note}</small></button>`;
+    }).join('');
+    const grenadeColumn = `<section class="buy-col"><h3>Гранаты</h3><div class="buy-list scroll">${grenadeCells}</div></section>`;
+
     menu.className = 'buy-menu';
     menu.innerHTML =
       `<header class="buy-top"><b class="buy-money">${free ? 'Бесплатно' : `$${money}`}</b>` +
       `<button class="buy-close" aria-label="Закрыть">✕</button></header>` +
-      `<div class="buy-squad">${squad}</div><div class="buy-cols">${columns}</div>`;
+      `<div class="buy-squad">${squad}</div>` +
+      `<div class="buy-cols" style="grid-template-columns:repeat(6,minmax(0,1fr))">${columns}${grenadeColumn}</div>`;
     // присваиваем, а не добавляем: меню открывают много раз
     menu.onclick = (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button');
       if (!btn || btn.disabled) return;
       menu.hidden = true;
       if (btn.dataset.weapon) onBuy(btn.dataset.weapon as WeaponId);
+      if (btn.dataset.grenade) onGrenade?.(btn.dataset.grenade as GrenadeId);
     };
   }
 
