@@ -438,6 +438,151 @@ function buildStarterKnife(body: THREE.Group): void {
   add(body, box(0.034, 0.05, 0.022), edge, 0, 0, 0.156);
 }
 
+type NewGun = 'p350' | 'ump45' | 'fabm' | 'spas' | 'm60' | 'm110';
+interface GunParts {
+  mag: THREE.Group | null;
+  slide: THREE.Group;
+  /** срез ствола по z, половина ширины корпуса, размер вспышки, место брелка по z */
+  tip: number;
+  side: number;
+  flash: number;
+  charmZ: number;
+}
+
+/** P350, UMP45, FabM, SPAS, M60, M110: ствол смотрит в -z, рукоять у начала координат */
+function buildNewGun(
+  id: NewGun, body: THREE.Group, paint: THREE.Material, dark: THREE.Material, steel: THREE.Material,
+): GunParts {
+  const slide = new THREE.Group();
+  let mag: THREE.Group | null = null;
+  const brass = lambert(0xd4a017);
+  const red = lambert(0xc0262d);
+  const part = (to: THREE.Object3D, mat: THREE.Material, w: number, h: number, d: number, x: number, y: number, z: number, rx = 0) =>
+    add(to, box(w, h, d), mat, x, y, z, rx);
+  const tube = (to: THREE.Object3D, mat: THREE.Material, r: number, length: number, y: number, z: number, x = 0) =>
+    add(to, new THREE.CylinderGeometry(r, r, length, 10), mat, x, y, z, Math.PI / 2);
+  const grip = () => {
+    part(body, dark, 0.048, 0.12, 0.062, 0, -0.098, 0.065, -0.28);
+    add(body, new THREE.TorusGeometry(0.03, 0.005, 6, 14), dark, 0, -0.065, 0.005).rotation.y = Math.PI / 2;
+  };
+  const magazine = (mat: THREE.Material, w: number, h: number, d: number, x: number, y: number, z: number, rx = 0) => {
+    mag = new THREE.Group();
+    part(mag, mat, w, h, d, x, y, z, rx);
+    mag.userData.at = [x, y, z];
+    body.add(mag);
+    return mag as THREE.Group;
+  };
+  /** патроны в боковом патронташе дробовика */
+  const shells = (x: number) => {
+    for (let i = 0; i < 4; i++) {
+      add(body, new THREE.CylinderGeometry(0.011, 0.011, 0.05, 8), red, x, 0.008, 0.04 - i * 0.03);
+      add(body, new THREE.CylinderGeometry(0.012, 0.012, 0.012, 8), brass, x, -0.022, 0.04 - i * 0.03);
+    }
+  };
+  body.add(slide);
+
+  switch (id) {
+    case 'p350': {
+      part(body, dark, 0.066, 0.045, 0.22, 0, -0.012, -0.02);
+      part(slide, paint, 0.078, 0.048, 0.25, 0, 0.033, -0.025);
+      for (let i = 0; i < 4; i++) part(slide, dark, 0.082, 0.03, 0.006, 0, 0.035, 0.085 - i * 0.015);
+      part(slide, dark, 0.014, 0.014, 0.014, 0, 0.062, -0.135);
+      part(slide, dark, 0.05, 0.014, 0.016, 0, 0.062, 0.085);
+      tube(body, steel, 0.015, 0.03, 0.033, -0.16);
+      grip();
+      for (const x of [-0.027, 0.027]) part(body, paint, 0.006, 0.095, 0.045, x, -0.098, 0.065, -0.28);
+      const m = magazine(steel, 0.034, 0.11, 0.044, 0, -0.1, 0.066, -0.28);
+      part(m, dark, 0.052, 0.014, 0.062, 0, -0.165, 0.085, -0.28);
+      return { mag, slide, tip: -0.175, side: 0.04, flash: 0.9, charmZ: -0.08 };
+    }
+    case 'ump45': {
+      part(body, paint, 0.075, 0.095, 0.34, 0, 0, -0.06);
+      part(body, dark, 0.068, 0.06, 0.12, 0, -0.018, -0.24);
+      part(body, dark, 0.03, 0.02, 0.28, 0, 0.058, -0.08);
+      part(body, dark, 0.012, 0.035, 0.012, 0, 0.083, -0.2);
+      part(body, dark, 0.04, 0.035, 0.02, 0, 0.083, 0.04);
+      tube(body, steel, 0.018, 0.07, 0.01, -0.325);
+      for (const y of [0.025, -0.06]) part(body, dark, 0.022, 0.018, 0.2, 0, y, 0.2);
+      part(body, paint, 0.045, 0.125, 0.025, 0, -0.02, 0.305);
+      grip();
+      const m = magazine(dark, 0.048, 0.2, 0.072, 0, -0.145, -0.11);
+      for (let i = 0; i < 3; i++) part(m, paint, 0.052, 0.012, 0.074, 0, -0.12 - i * 0.04, -0.11);
+      part(slide, steel, 0.022, 0.018, 0.035, -0.047, 0.03, -0.17);
+      return { mag, slide, tip: -0.36, side: 0.039, flash: 1, charmZ: -0.05 };
+    }
+    case 'fabm': {
+      part(body, paint, 0.075, 0.095, 0.22, 0, 0, -0.02);
+      tube(body, dark, 0.021, 0.46, 0.022, -0.35);
+      tube(body, steel, 0.017, 0.38, -0.022, -0.31);
+      part(slide, paint, 0.066, 0.055, 0.15, 0, -0.026, -0.31);
+      for (let i = 0; i < 5; i++) part(slide, dark, 0.07, 0.059, 0.008, 0, -0.026, -0.36 + i * 0.025);
+      part(body, paint, 0.062, 0.09, 0.2, 0, -0.028, 0.2, 0.08);
+      part(body, dark, 0.066, 0.105, 0.02, 0, -0.037, 0.305);
+      part(body, brass, 0.012, 0.012, 0.012, 0, 0.05, -0.56);
+      grip();
+      shells(-0.046);
+      return { mag, slide, tip: -0.59, side: 0.039, flash: 1.4, charmZ: -0.1 };
+    }
+    case 'spas': {
+      part(body, paint, 0.08, 0.1, 0.24, 0, 0, -0.02);
+      tube(body, dark, 0.022, 0.38, 0.018, -0.33);
+      tube(body, dark, 0.019, 0.34, -0.028, -0.3);
+      part(body, paint, 0.06, 0.022, 0.28, 0, 0.052, -0.3);
+      for (let i = 0; i < 7; i++) part(body, dark, 0.064, 0.012, 0.016, 0, 0.06, -0.41 + i * 0.037);
+      tube(slide, dark, 0.04, 0.14, -0.028, -0.29);
+      for (let i = 0; i < 5; i++) tube(slide, steel, 0.043, 0.007, -0.028, -0.34 + i * 0.025);
+      // сложенный приклад лежит поверх корпуса и заканчивается упором
+      for (const x of [-0.028, 0.028]) part(body, steel, 0.009, 0.009, 0.36, x, 0.092, -0.06);
+      part(body, steel, 0.066, 0.05, 0.014, 0, 0.075, 0.12);
+      part(body, dark, 0.07, 0.016, 0.07, 0, 0.096, -0.245);
+      grip();
+      shells(-0.048);
+      return { mag, slide, tip: -0.53, side: 0.042, flash: 1.4, charmZ: -0.1 };
+    }
+    case 'm60': {
+      part(body, paint, 0.09, 0.105, 0.36, 0, 0, -0.07);
+      part(body, paint, 0.075, 0.03, 0.2, 0, 0.066, -0.08);
+      tube(body, dark, 0.024, 0.36, 0.015, -0.43);
+      tube(body, steel, 0.014, 0.26, -0.028, -0.38);
+      tube(body, steel, 0.031, 0.05, 0.015, -0.62);
+      for (const z of [-0.33, -0.27]) part(body, dark, 0.01, 0.07, 0.01, 0, 0.065, z);
+      part(body, dark, 0.014, 0.014, 0.07, 0, 0.105, -0.3);
+      for (const x of [-0.035, 0.035]) part(body, steel, 0.01, 0.01, 0.2, x, -0.05, -0.48, 0.15);
+      part(body, paint, 0.066, 0.1, 0.22, 0, -0.025, 0.22);
+      part(body, dark, 0.07, 0.12, 0.022, 0, -0.03, 0.335);
+      grip();
+      const m = magazine(paint, 0.11, 0.13, 0.12, -0.085, -0.095, -0.2);
+      part(m, dark, 0.115, 0.022, 0.125, -0.085, -0.022, -0.2);
+      for (let i = 0; i < 6; i++) tube(m, brass, 0.009, 0.06, -0.012 + Math.sin(i / 5 * Math.PI) * 0.075, -0.2, -0.125 + i * 0.015);
+      part(slide, steel, 0.028, 0.018, 0.045, 0.055, 0.01, -0.06);
+      return { mag, slide, tip: -0.66, side: 0.046, flash: 1.5, charmZ: -0.02 };
+    }
+    case 'm110': {
+      part(body, paint, 0.07, 0.09, 0.34, 0, 0, -0.06);
+      part(body, paint, 0.062, 0.068, 0.27, 0, 0.005, -0.365);
+      for (let i = 0; i < 6; i++) part(body, dark, 0.066, 0.016, 0.022, 0, 0.005, -0.27 - i * 0.04);
+      tube(body, dark, 0.017, 0.16, 0.012, -0.575);
+      tube(body, steel, 0.025, 0.06, 0.012, -0.675);
+      // оптика: труба, объектив, окуляр, барабанчики и крепления
+      tube(body, dark, 0.027, 0.22, 0.108, -0.09);
+      tube(body, dark, 0.042, 0.07, 0.108, -0.22);
+      tube(body, dark, 0.035, 0.05, 0.108, 0.035);
+      tube(body, lambert(0x38bdf8), 0.032, 0.004, 0.108, -0.257);
+      part(body, steel, 0.022, 0.028, 0.022, 0, 0.14, -0.09);
+      part(body, steel, 0.028, 0.022, 0.022, -0.035, 0.108, -0.09);
+      for (const z of [-0.16, -0.02]) part(body, steel, 0.02, 0.04, 0.025, 0, 0.065, z);
+      for (const x of [-0.018, 0.018]) part(body, dark, 0.008, 0.008, 0.2, x, -0.038, -0.38);
+      part(body, paint, 0.055, 0.08, 0.2, 0, -0.012, 0.21);
+      part(body, dark, 0.04, 0.025, 0.12, 0, 0.042, 0.2);
+      part(body, dark, 0.062, 0.12, 0.022, 0, -0.027, 0.32);
+      grip();
+      magazine(dark, 0.05, 0.11, 0.082, 0, -0.1, -0.1, 0.15);
+      part(slide, steel, 0.022, 0.018, 0.045, -0.046, 0.026, -0.05);
+      return { mag, slide, tip: -0.71, side: 0.036, flash: 1.2, charmZ: -0.14 };
+    }
+  }
+}
+
 function buildWeapon(id: WeaponId, stickers: string[] = []): Model {
   const group = new THREE.Group();
   /** всё оружие; у ножей потом переносится в узел вращения */
@@ -458,6 +603,30 @@ function buildWeapon(id: WeaponId, stickers: string[] = []): Model {
 
   if (skin?.starter) buildStarterKnife(body);
   else switch (id) {
+    case 'p350':
+    case 'ump45':
+    case 'fabm':
+    case 'spas':
+    case 'm60':
+    case 'm110': {
+      const parts = buildNewGun(id, body, paint, dark, steel);
+      mag = parts.mag;
+      slide = parts.slide;
+      muzzle = buildFlash(parts.flash);
+      muzzle.position.set(0, 0.015, parts.tip - 0.01);
+      body.add(muzzle);
+      stickers.forEach((sid, i) => {
+        const color = getSkin(sid)?.colors[0] ?? '#ffffff';
+        add(body, new THREE.CircleGeometry(0.022, 12), lambert(color), -parts.side - 0.002, 0, 0.05 - i * 0.055)
+          .rotation.y = -Math.PI / 2;
+      });
+      if (item?.charm) {
+        charm = buildCharm(item.charm);
+        charm.position.set(-parts.side - 0.012, -0.025, parts.charmZ);
+        body.add(charm);
+      }
+      break;
+    }
     case 'butterfly':
       add(body, polygon([[0, -0.022], [0.2, -0.022], [0.27, 0.005], [0.2, 0.022], [0, 0.022]]), paint);
       for (const side of [-1, 1]) {
@@ -704,9 +873,9 @@ let heroProps: THREE.Group[] = [];
 
 const HERO_GUNS: Record<Side, GunId[]> = {
   T: ['awm', 'akr', 'akr12', 'val', 'fnfal', 'mac10', 'mallard', 'm4', 'm4a1', 'm16', 'famas', 'm40', 'mp7', 'mp5', 'sm1014',
-    'deagle', 'tec9', 'g22', 'usp', 'fiveseven'],
+    'deagle', 'tec9', 'g22', 'usp', 'fiveseven', 'p350', 'ump45', 'fabm', 'spas', 'm60', 'm110'],
   CT: ['awm', 'm4', 'm4a1', 'm16', 'famas', 'm40', 'mp7', 'mp5', 'sm1014', 'mac10', 'mallard', 'akr', 'akr12', 'val', 'fnfal',
-    'deagle', 'usp', 'fiveseven', 'g22', 'tec9'],
+    'deagle', 'usp', 'fiveseven', 'g22', 'tec9', 'p350', 'ump45', 'fabm', 'spas', 'm60', 'm110'],
 };
 
 /** скин на ствол: ствол в руках, нож на поясе; скин только на нож: нож в руках */
@@ -1550,7 +1719,7 @@ function animateGun(m: Model, pose: Pose): void {
   pose.pos.y -= draw * 0.22;
   leftArm.position.copy(leftRest);
   if (m.slide) {
-    const bolt = w.slot === 'sniper' ? bump(attackTime, 0.3, 1.2) * 0.09 : 0;
+    const bolt = w.slot === 'sniper' && w.id !== 'm110' ? bump(attackTime, 0.3, 1.2) * 0.09 : 0;
     // пустой пистолет остаётся с отведённым затвором
     const locked = w.slot === 'pistol' && ammo[w.id].ammo === 0 ? 0.045 : 0;
     m.slide.position.z = Math.max(recoil * 0.05, bolt, locked);
@@ -1579,7 +1748,13 @@ function animateGun(m: Model, pose: Pose): void {
   } else if (w.id === 'mallard' && attackTime < 0.7) {
     leftArm.position.z += bump(attackTime, 0.2, 0.7) * 0.13; // передёргивание
     pose.rot.x += bump(attackTime, 0.2, 0.7) * 0.1;
-  } else if (w.slot === 'sniper' && attackTime < 1.2) {
+  } else if ((w.id === 'fabm' || w.id === 'spas') && attackTime < w.interval) {
+    // помпа: цевьё и левая рука уходят назад и возвращаются
+    const pump = bump(attackTime, w.interval * 0.2, w.interval * 0.85) * 0.11;
+    if (m.slide) m.slide.position.z = pump;
+    leftArm.position.z += pump;
+    pose.rot.x += pump * 0.7;
+  } else if (w.slot === 'sniper' && w.id !== 'm110' && attackTime < 1.2) {
     const bolt = bump(attackTime, 0.3, 1.2);
     pose.rot.z -= bolt * 0.35;
     rightArm.position.set(0.01, -0.07 + bolt * 0.08, 0.1 - bolt * 0.14);
