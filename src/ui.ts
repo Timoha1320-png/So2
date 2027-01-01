@@ -1,16 +1,16 @@
 import {
-  CASES, MAX_STICKERS, PASS_REWARDS, SKINS, caseContents, formatPattern, getSkin, itemTitle, levelReward, odds,
+  CASES, MAX_STICKERS, PASS_REWARDS, SKINS, caseContents, customPromos, formatPattern, getSkin, itemTitle, levelReward, odds,
   patternTransform, priceOf, rewardLabel, skinTitle,
 } from './economy';
 import type { Economy } from './economy';
 import { redeemCode } from './dev';
 import {
-  BUY_COLUMNS, CHARMS, CRAFT_COST, CROSSHAIR_COLORS, DISMANTLE_YIELD, FRAGMENT_PRICES, HUD_BUTTONS, KIND_LABELS,
-  LAYOUT_SCALE, MODES, PATTERN_STYLE_LABELS, RARITIES, RARITY_COLORS, SIDES, WEAPONS, kdRatio,
+  BUY_COLUMNS, CHARMS, CRAFT_COST, CROSSHAIR_COLORS, DISMANTLE_YIELD, FRAGMENT_PRICES, HUD_BUTTONS, KILL_FLAG_LABELS, KIND_LABELS,
+  LAYOUT_SCALE, MODES, PATTERN_STYLE_LABELS, RARITIES, RARITY_COLORS, SIDES, WEAPONS, kdRatio, sideOfTeam,
 } from './types';
 import type {
   ButtonLayout, CaseDef, CaseResult, CharmId, CharmShape, Crosshair, CrosshairColor, GameMode,
-  HudButtonId, HudLayout, Item, ModeDef, PassReward, PatternStyle, Quality, Rarity, Side, Skin, WeaponId,
+  HudButtonId, HudLayout, Item, KillEvent, KillFlag, ModeDef, PassReward, PatternStyle, Quality, Rarity, Side, Skin, WeaponId,
   Slot,
 } from './types';
 
@@ -211,11 +211,14 @@ function drawCrosshair(el: HTMLElement, c: Crosshair): void {
 }
 
 type SettingsTab = 'game' | 'video' | 'controls' | 'sound' | 'stats';
-type InventoryTab = 'weapons' | 'cases' | 'fragments' | 'charms';
 type PauseView = 'main' | 'settings' | 'side';
 
-const INVENTORY_TABS: Record<InventoryTab, string> = {
-  weapons: 'Оружие/Ножи', cases: 'Кейсы', fragments: 'Фрагменты', charms: 'Брелки',
+/** значки условий убийства в килл-фиде */
+const FLAG_ICONS: Record<KillFlag, string> = {
+  headshot: '<circle cx="12" cy="10" r="7"/><path d="M12 1v5M12 14v5M3 10h5M16 10h5M8 22h8"/>',
+  jump: '<path d="M6 11l6-7 6 7M12 4v11M5 21h14"/>',
+  noscope: '<circle cx="12" cy="12" r="8"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5M4 4l16 16"/>',
+  wallbang: '<path d="M10 3h5v18h-5zM2 12h20M18 8l4 4-4 4"/>',
 };
 
 /** порядок ячеек в закупке; названия, которых нет в WEAPONS, показываются неактивными */
@@ -284,7 +287,6 @@ export class UI {
   private charmTarget = '';
   /** uid предмета, разбор которого ждёт подтверждения */
   private dismantleArmed = '';
-  private inventoryTab: InventoryTab = 'weapons';
   private pauseView: PauseView = 'main';
   private passModal = modal('pass-modal');
   private modeScreen = modal('mode-screen');
@@ -383,13 +385,6 @@ export class UI {
       const target = e.target as HTMLElement;
       if (target.closest('.pass')) {
         this.passModal.hidden = false;
-        return;
-      }
-      const tab = target.closest<HTMLElement>('[data-inv]')?.dataset.inv;
-      if (tab) {
-        this.inventoryTab = tab as InventoryTab;
-        this.dismantleArmed = '';
-        this.renderInventory();
         return;
       }
       const level = target.closest<HTMLElement>('[data-level-claim]')?.dataset.levelClaim;
@@ -533,7 +528,7 @@ export class UI {
   private openPromo(): void {
     this.promoModal.innerHTML =
       `<div class="box"><h2>Промокоды</h2><form class="promo-form">` +
-      `<input name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Введите код" ` +
+      `<input name="code" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Введите код" ` +
       `style="-webkit-user-select:text;user-select:text;font-size:16px">` +
       `<button type="submit">Активировать</button></form><p class="promo-msg" aria-live="polite"></p>` +
       `<h3>Полученные награды</h3><ul class="promo-list"></ul><button data-close>Закрыть</button></div>`;
@@ -548,9 +543,12 @@ export class UI {
   private renderPromoList(): void {
     const log = promoLog();
     const list = this.promoModal.querySelector('.promo-list')!;
+    const words = Object.keys(customPromos());
     list.replaceChildren(...this.eco.data.promoUsed.map((id) => {
       const li = document.createElement('li');
-      li.textContent = `${id.replace(/^DEV:/, '')}: ${log[id] ?? 'получено'}`;
+      const code = id.replace(/^DEV:/, '');
+      const word = id.startsWith('DEV:') ? words.find((w) => w.toUpperCase() === code.toUpperCase()) : undefined;
+      li.textContent = `${word ?? code}: ${log[id] ?? 'получено'}`;
       return li;
     }).reverse());
     if (!list.childElementCount) list.textContent = 'Пока ничего не активировано';
@@ -856,35 +854,37 @@ export class UI {
   }
 
   private renderCases(): void {
-    const groups: [CaseDef['group'], string][] = [['case', 'Кейсы за Gold'], ['box', 'Боксы за Silver'], ['stickers', 'Стикер-паки'], ['fragments', 'Фрагмент-кейс']];
-    $('cases').innerHTML = groups.map(([group, name]) =>
-      `<h3 class="group">${name}</h3>` +
-      CASES.filter((c) => c.group === group).map((c) => {
-        const chances = odds(c)
-          .map((p, i) => (p ? `<small style="color:${RARITY_COLORS[RARITIES[i]]}">${RARITIES[i]} ${p.toFixed(2)}%</small>` : ''))
-          .join('');
-        const owned = this.eco.ownedCount(c.id);
-        return `<div class="card"><b>${c.name}</b>${caseIcon(c)}${chances}` +
-          `<button data-act="buy-case" data-id="${c.id}" ${this.eco.canBuyCase(c.id) ? '' : 'disabled'}>Купить за ${c.price} ${currencyName(c)}</button>` +
-          `<button data-act="contents" data-id="${c.id}">Содержимое</button>` +
-          (owned ? `<small>В инвентаре: ${owned}</small>` : '') + `</div>`;
-      }).join(''),
-    ).join('') +
-      `<h3 class="group">Фрагменты поштучно</h3>` + RARITIES.map((r) => this.fragmentCard(r)).join('') +
-      `<h3 class="group">Брелки</h3>` +
-      (Object.keys(CHARMS) as CharmId[]).map((id) => {
+    const caseCard = (c: CaseDef) => {
+      const chances = odds(c)
+        .map((p, i) => (p ? `<small style="color:${RARITY_COLORS[RARITIES[i]]}">${RARITIES[i]} ${p.toFixed(2)}%</small>` : ''))
+        .join('');
+      const owned = this.eco.ownedCount(c.id);
+      return `<div class="card"><b>${c.name}</b>${caseIcon(c)}${chances}` +
+        `<button data-act="buy-case" data-id="${c.id}" ${this.eco.canBuyCase(c.id) ? '' : 'disabled'}>Купить за ${c.price} ${currencyName(c)}</button>` +
+        `<button data-act="contents" data-id="${c.id}">Содержимое</button>` +
+        (owned ? `<small>В инвентаре: ${owned}</small>` : '') + `</div>`;
+    };
+    const section = (cls: string, title: string, cards: string) =>
+      `<section class="shop-group ${cls}"><h3>${title}</h3><div class="grid">${cards}</div></section>`;
+    const byCurrency = (gold: boolean) =>
+      CASES.filter((c) => (c.currency === 'gold') === gold).map(caseCard).join('');
+    $('cases').innerHTML =
+      section('gold', 'Кейсы за Gold', byCurrency(true)) +
+      section('silver', 'Кейсы и боксы за Silver', byCurrency(false)) +
+      section('', 'Фрагменты поштучно', RARITIES.map((r) => this.fragmentCard(r, true)).join('')) +
+      section('', 'Брелки', (Object.keys(CHARMS) as CharmId[]).map((id) => {
         const c = CHARMS[id];
         return `<div class="card" style="--r:${RARITY_COLORS[c.rarity]}"><b>${c.name}</b><small>${c.rarity}</small>${charmIcon(id, 44)}` +
           `<button data-act="buy-charm" data-id="${id}" ${this.eco.data.gold < c.price ? 'disabled' : ''}>Купить за ${c.price} Gold</button>` +
           `<small>В коллекции: ${this.eco.charmCount(id)}</small></div>`;
-      }).join('');
+      }).join(''));
   }
 
   /** счётчик одной редкости: купить 1 штуку или создать скин */
-  private fragmentCard(r: Rarity): string {
+  private fragmentCard(r: Rarity, shop = false): string {
     return `<div class="card" data-rarity="${r}" style="--r:${RARITY_COLORS[r]}"><b>${r}</b>` +
       `<small>${this.eco.data.fragments[r]} / ${CRAFT_COST} фрагментов</small>` +
-      `<button data-act="buy-fragment" data-id="${r}" ${this.eco.canBuyFragments(r) ? '' : 'disabled'}>Купить 1 за ${FRAGMENT_PRICES[r]} Gold</button>` +
+      (shop ? `<button data-act="buy-fragment" data-id="${r}" ${this.eco.canBuyFragments(r) ? '' : 'disabled'}>Купить 1 за ${FRAGMENT_PRICES[r]} Gold</button>` : '') +
       `<button data-act="craft" data-id="${r}" ${this.eco.canCraft(r) ? '' : 'disabled'}>Скрафтить</button></div>`;
   }
 
@@ -907,39 +907,22 @@ export class UI {
     return card(s, `<div class="attachments">${stickers}${charm}</div>${actions}`, item);
   }
 
+  /** одна общая сетка без вкладок: предметы, кейсы, фрагменты и брелки; покупки только в магазине */
   private renderInventory(): void {
-    const tabs = (Object.keys(INVENTORY_TABS) as InventoryTab[])
-      .map((id) => `<button data-inv="${id}" class="${id === this.inventoryTab ? 'active' : ''}">${INVENTORY_TABS[id]}</button>`)
-      .join('');
-    const grid = (html: string) => `<div class="grid">${html}</div>`;
-    let body = '';
-
-    if (this.inventoryTab === 'weapons') {
-      const items = [...this.eco.data.items].reverse();
-      const armed = items.filter((i) => getSkin(i.skinId)!.weapon);
-      const other = items.filter((i) => !getSkin(i.skinId)!.weapon);
-      body = armed.length
-        ? grid(armed.map((i) => this.inventoryCard(i)).join(''))
-        : '<p>Оружия пока нет. Откройте кейс или купите скин на рынке.</p>';
-      if (other.length) body += `<h3 class="group">Перчатки, агенты, стикеры</h3>` + grid(other.map((i) => this.inventoryCard(i)).join(''));
-    } else if (this.inventoryTab === 'cases') {
-      const owned = CASES.filter((c) => this.eco.ownedCount(c.id) > 0);
-      body = owned.length
-        ? grid(owned.map((c) =>
-          `<button class="card case-card" data-act="contents" data-id="${c.id}"><b>${c.name}</b>` +
-          `<small>× ${this.eco.ownedCount(c.id)}</small>${caseIcon(c)}<span>Посмотреть и открыть</span></button>`).join(''))
-        : '<p>Кейсов нет. Купите их в магазине.</p>';
-    } else if (this.inventoryTab === 'fragments') {
-      body = grid(RARITIES.map((r) => this.fragmentCard(r)).join(''));
-    } else {
-      body = grid((Object.keys(CHARMS) as CharmId[]).map((id) => {
-        const c = CHARMS[id];
-        return `<div class="card" style="--r:${RARITY_COLORS[c.rarity]}"><b>${c.name}</b><small>${c.rarity}</small>${charmIcon(id, 44)}` +
-          `<small>В коллекции: ${this.eco.charmCount(id)}</small>` +
-          `<button data-act="buy-charm" data-id="${id}" ${this.eco.data.gold < c.price ? 'disabled' : ''}>Купить за ${c.price} Gold</button></div>`;
-      }).join('')) + '<p>Чтобы повесить брелок, нажмите «Брелок» на оружии.</p>';
-    }
-    $('inventory').innerHTML = `<div class="inv-tabs">${tabs}</div>${body}`;
+    const items = [...this.eco.data.items].reverse().map((i) => this.inventoryCard(i));
+    const cases = CASES.filter((c) => this.eco.ownedCount(c.id) > 0).map((c) =>
+      `<button class="card case-card" data-act="contents" data-id="${c.id}"><b>${c.name}</b>` +
+      `<small>× ${this.eco.ownedCount(c.id)}</small>${caseIcon(c)}<span>Посмотреть и открыть</span></button>`);
+    const fragments = RARITIES.filter((r) => this.eco.data.fragments[r] > 0).map((r) => this.fragmentCard(r));
+    const charms = (Object.keys(CHARMS) as CharmId[]).filter((id) => this.eco.charmCount(id) > 0).map((id) => {
+      const c = CHARMS[id];
+      return `<div class="card" style="--r:${RARITY_COLORS[c.rarity]}"><b>${c.name}</b><small>${c.rarity}</small>${charmIcon(id, 44)}` +
+        `<small>× ${this.eco.charmCount(id)}</small></div>`;
+    });
+    const all = [...items, ...cases, ...fragments, ...charms];
+    $('inventory').innerHTML = all.length
+      ? `<div class="grid">${all.join('')}</div>`
+      : '<p>Инвентарь пуст. Кейсы и фрагменты продаются в магазине.</p>';
   }
 
   private renderMarket(): void {
@@ -1004,6 +987,7 @@ export class UI {
     this.pauseButton.hidden = false;
     document.body.classList.add('in-match');
     this.applyLayout();
+    $('killfeed').replaceChildren();
   }
 
   showLobby(): void {
@@ -1219,6 +1203,31 @@ export class UI {
     $('notice').textContent = text;
     window.clearTimeout(this.noticeTimer);
     this.noticeTimer = window.setTimeout(() => ($('notice').textContent = ''), ms);
+  }
+
+  /** строка килл-фида: кто, чем, при каких условиях и кого; живёт 5 секунд */
+  killFeed(e: KillEvent): void {
+    const name = (text: string, team: KillEvent['killerTeam']) => {
+      const b = document.createElement('b');
+      b.textContent = text;
+      b.style.color = SIDES[sideOfTeam(team, this.eco.data.side)].color;
+      return b;
+    };
+    const icons = (Object.keys(FLAG_ICONS) as KillFlag[])
+      .filter((f) => e.flags[f])
+      .map((f) => `<svg class="kf-flag" viewBox="0 0 24 24" role="img" aria-label="${KILL_FLAG_LABELS[f]}">` +
+        `<title>${KILL_FLAG_LABELS[f]}</title>${FLAG_ICONS[f]}</svg>`)
+      .join('');
+    const row = document.createElement('li');
+    const you = $('nickname').textContent;
+    row.classList.toggle('you', e.killer === you || e.victim === you);
+    row.innerHTML = weaponIcon(e.weapon, ['#e4e4e4', '#b9b9b9']) + icons;
+    row.prepend(name(e.killer, e.killerTeam));
+    row.append(name(e.victim, e.victimTeam));
+    const feed = $('killfeed');
+    feed.append(row);
+    while (feed.childElementCount > 4) feed.firstElementChild!.remove();
+    window.setTimeout(() => row.remove(), 5000);
   }
 
   damageFlash(): void {
