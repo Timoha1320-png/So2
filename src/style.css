@@ -132,9 +132,11 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 #btn-reload { right: calc(138px + var(--sar)); bottom: calc(108px + var(--sab)); }
 #btn-use { right: calc(218px + var(--sar)); bottom: calc(64px + var(--sab)); }
 #hud #btn-use, #hud #btn-knife { border-color: var(--yellow); }
-@media (max-width: 750px) { #hud #btn-knife { left: calc(50% - 28px) !important; bottom: calc(40px + var(--sab)) !important; } }
+#hud #btn-knife, #hud #btn-inspect { width: 56px; height: 56px; bottom: calc(34px + var(--sab)); }
+#btn-knife { left: calc(50% - 88px); }
+#btn-inspect { left: calc(50% + 32px); }
 #btn-exit { top: calc(8px + var(--sat)); left: calc(8px + var(--sal)); }
-#btn-buy { top: calc(8px + var(--sat)); right: calc(8px + var(--sar)); }
+#btn-buy { top: calc(8px + var(--sat)); right: calc(64px + var(--sar)); }
 .scorebar { top: calc(8px + var(--sat)); left: 50%; transform: translateX(-50%); display: flex; gap: 14px; font-size: 18px; pointer-events: none; }
 .scorebar b:first-child { color: #4fd8c8; } .scorebar b:last-child { color: var(--fire); }
 .status { left: 50%; bottom: calc(8px + var(--sab)); transform: translateX(-50%); display: flex; gap: 16px; white-space: nowrap; pointer-events: none; text-shadow: 0 1px 3px #000; }
@@ -142,7 +144,73 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 #crosshair { left: 50%; top: 50%; pointer-events: none; }
 #scope { inset: 0; pointer-events: none; background: radial-gradient(circle at center, transparent 38vh, #000 39vh); }
 #damage { inset: 0; pointer-events: none; opacity: 0; box-shadow: inset 0 0 90px #e22; transition: opacity .3s; }
-#buy-menu { inset: 12% 10%; z-index: 5; display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; align-content: start; padding: 10px; background: var(--night); }
+
+.scorebar b:first-child, .scorebar b:last-child { min-width: 20px; text-align: center; }
+#hud[data-side="CT"] .scorebar b:first-child, #hud[data-side="T"] .scorebar b:last-child { color: #8fb0ff; }
+#hud[data-side="T"] .scorebar b:first-child, #hud[data-side="CT"] .scorebar b:last-child { color: #f2b84b; }
+#objective { top: calc(34px + var(--sat)); width: 100%; text-align: center; font-size: 11px; color: var(--muted); pointer-events: none; text-shadow: 0 1px 3px #000; }
+
+/* Лобби: выбор персонажа, награды, брелки */
+#hero-zone { position: relative; }
+#side-switch { position: absolute; left: 50%; bottom: 4px; transform: translateX(-50%); display: flex; gap: 6px; }
+#side-switch button { min-width: 84px; padding: 4px 10px; background: var(--glass); border-bottom: 3px solid transparent; font-size: 16px; }
+#side-switch button small { display: block; font-size: 10px; font-weight: 500; color: var(--muted); }
+#side-switch button.active { border-color: var(--side); color: var(--side); }
+#level-badge { margin-left: 6px; padding: 0 6px; background: var(--yellow); color: #fff; font-style: normal; }
+.rank { cursor: pointer; }
+.attachments { display: flex; align-items: center; justify-content: center; gap: 4px; min-height: 20px; }
+.charm-icon { display: inline-block; vertical-align: middle; margin: 0 auto; }
+
+/* Выбор команды и промокод */
+.side-grid { width: 100%; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.side-card { display: grid; justify-items: center; gap: 4px; padding: 12px; background: #2d1a58; border-bottom: 4px solid var(--side); }
+.side-card b { color: var(--side); font-size: 18px; }
+.side-card small { color: var(--muted); font-weight: 500; }
+.side-card.active { outline: 2px solid var(--side); }
+.promo-form { width: 100%; display: flex; gap: 8px; }
+.promo-form input { flex: 1; min-width: 0; padding: 8px; color: #fff; background: #2a2148; border: 1px solid #ffffff33; border-radius: 4px; text-transform: uppercase; }
+
+/* Закупка: 5 колонок */
+.buy-menu { inset: 0; z-index: 5; display: grid; grid-template-columns: minmax(110px, 22%) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 12px;
+  padding: calc(8px + var(--sat)) calc(12px + var(--sar)) calc(8px + var(--sab)) calc(12px + var(--sal)); background: rgba(20,18,16,.82); }
+.buy-squad { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+.buy-player { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 4px 8px; background: rgba(0,0,0,.35); }
+.buy-player:first-child { background: rgba(0,0,0,.65); }
+.buy-player .wicon { width: 64px; margin: 0; }
+.buy-player .armor { color: #777; width: 16px; height: 16px; }
+.buy-cols { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); gap: 6px; min-height: 0; padding-top: 30px; }
+.buy-col { display: flex; flex-direction: column; min-height: 0; }
+.buy-col h3 { font-size: 13px; font-weight: 500; color: #aaa; white-space: nowrap; overflow: hidden; }
+.buy-list { flex: 1; display: flex; flex-direction: column; gap: 4px; }
+.buy-item { position: relative; flex: none; min-height: 66px; padding: 4px 2px 18px; background: rgba(255,255,255,.08); border: 2px solid transparent; }
+.buy-item span, .buy-item small { position: absolute; bottom: 2px; font-size: 11px; font-weight: 500; color: #999; }
+.buy-item span { left: 5px; }
+.buy-item small { right: 5px; color: var(--mint); }
+.buy-item.active { border-color: #aaa; background: rgba(255,255,255,.18); }
+.buy-money { position: absolute; top: calc(10px + var(--sat)); right: calc(64px + var(--sar)); color: var(--mint); font-size: 18px; }
+.buy-close { position: absolute; top: calc(4px + var(--sat)); right: calc(8px + var(--sar)); background: none; font-size: 24px; padding: 2px 10px; }
+
+/* Меню паузы справа */
+#btn-pause { position: fixed; z-index: 15; top: calc(6px + var(--sat)); right: calc(8px + var(--sar)); width: 46px; height: 36px; font-size: 18px; letter-spacing: 2px; background: rgba(0,0,0,.45); }
+#pause-menu { position: fixed; z-index: 18; top: 0; bottom: 0; right: 0; width: min(640px, 100%); display: grid; grid-template-columns: 64px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr);
+  background: rgba(34,32,32,.96); transform: translateX(100%); transition: transform .25s ease-out; }
+#pause-menu.open { transform: none; }
+#pause-menu nav { display: flex; flex-direction: column; background: #151414; }
+#pause-menu nav button { flex: 1; border-radius: 0; background: none; font-size: 24px; border-bottom: 1px solid #333; }
+.pause-body { display: flex; flex-direction: column; gap: 10px; padding: calc(10px + var(--sat)) calc(12px + var(--sar)) calc(10px + var(--sab)) 12px; }
+.teams { flex: 1; display: grid; grid-template-columns: 1fr 1fr; align-content: start; gap: 8px; }
+.team h3 { color: var(--side); margin-bottom: 6px; }
+.player { display: flex; justify-content: space-between; gap: 8px; padding: 5px 8px; background: rgba(255,255,255,.06); margin-bottom: 3px; }
+.player.you { background: rgba(255,255,255,.18); }
+.player.dead { opacity: .4; }
+.pause-body footer { display: flex; justify-content: space-between; gap: 8px; }
+
+/* Редактор кнопок */
+#layout-editor { position: fixed; inset: 0; z-index: 22; background: rgba(10,5,24,.8); touch-action: none; }
+.editor-bar { position: absolute; z-index: 2; top: calc(6px + var(--sat)); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--night); white-space: nowrap; }
+.editor-bar input { width: 110px; }
+.ghost { display: grid; place-content: center; text-align: center; font-size: 11px; font-weight: 700; border-radius: 50%; border: 2px dashed rgba(255,255,255,.6); background: rgba(109,63,176,.55); }
+.ghost.selected { border: 3px solid var(--yellow); z-index: 1; }
 
 #rotate { display: none; position: fixed; inset: 0; z-index: 30; place-items: center; background: var(--night); font-size: 20px; }
 @media (orientation: portrait) { #rotate { display: grid; } }
