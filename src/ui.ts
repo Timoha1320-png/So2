@@ -1,5 +1,5 @@
 import {
-  CASES, CATALOG, MAX_STICKERS, PASS_REWARDS, SKINS, caseContents, customPromos, formatPattern, getSkin, itemTitle, levelReward, marketRefreshIn, odds,
+  CASES, CATALOG, MAX_STICKERS, PASS_REWARDS, SKINS, canStatTrak, caseContents, customPromos, formatPattern, getSkin, itemTitle, levelReward, marketRefreshIn, odds,
   patternTransform, priceDeltaOf, priceOf, rewardLabel, skinTitle, stockOf,
 } from './economy';
 import type { Economy } from './economy';
@@ -405,9 +405,14 @@ function modeArt(m: ModeDef): string {
     `<path d="M0 100V62H30V46H62V70H150V52H180V64H220V100Z" fill="${b}" opacity=".45"/>${figures}</svg>`;
 }
 
+/** оранжевая плашка; тег <i>, чтобы dev.ts не принял её за название предмета */
+const ST_BADGE = '<i style="justify-self:center;font:900 13px/1 sans-serif;font-style:normal;letter-spacing:1px;color:#1a0d00;' +
+  'background:linear-gradient(#ffb14a,#ff6a00);padding:3px 9px;border-radius:4px;box-shadow:0 0 10px #ff8a1f">ST</i>';
+
 const card = (s: Skin, extra: string, item?: Item): string =>
   `<div class="card" data-rarity="${s.rarity}" style="--r:${RARITY_COLORS[s.rarity]}">` +
   `<b>${item ? itemTitle(item) : skinTitle(s)}</b>` +
+  (item?.stattrak ? ST_BADGE : '') +
   `<small>${s.rarity}${s.style ? ` · ${PATTERN_STYLE_LABELS[s.style]}` : ''}` +
   `${item?.pattern === undefined ? '' : ` · паттерн ${formatPattern(item.pattern)}`}</small>` +
   (item?.stattrak ? `<small style="color:#ff8a1f">StatTrak: ${item.kills ?? 0}</small>` : '') +
@@ -649,6 +654,7 @@ export class UI {
       case 'sell-charm': this.eco.sellCharm(id as CharmId); break;
       case 'sell-fragment': this.eco.sellFragment(id as Rarity); break;
       case 'buy': this.eco.buy(id); break;
+      case 'buy-st': this.eco.buy(id, true); break;
       case 'stick': this.openPicker(id); break;
       case 'dismantle': this.eco.dismantle(id); break;
       case 'craft': this.craft(id as Rarity); break;
@@ -1130,7 +1136,7 @@ export class UI {
       ? `<button data-act="stick" data-id="${item.uid}">Наклеить</button>`
       : `<button data-act="equip" data-id="${item.uid}" ${on ? 'disabled' : ''}>${on ? 'Экипировано' : 'Экипировать'}</button>`;
     if (s.kind === 'weapon') actions += `<button data-act="charm" data-id="${item.uid}">Брелок</button>`;
-    if (!s.starter) actions += `<button data-act="sell" data-id="${item.uid}">Продать за ${this.eco.sellValue(s.id)} G</button>`;
+    if (!s.starter) actions += `<button data-act="sell" data-id="${item.uid}">Продать за ${this.eco.sellValue(s.id, item.stattrak)} G</button>`;
     if (s.kind !== 'sticker' && !s.starter) {
       actions += `<button data-act="dismantle" data-id="${item.uid}">` +
         `${this.dismantleArmed === item.uid ? 'Точно разобрать?' : `Разобрать (+${DISMANTLE_YIELD} фрагм.)`}</button>`;
@@ -1181,7 +1187,16 @@ export class UI {
       `<small class="price-delta" style="color:${color};font-weight:700">${arrow}</small>` +
       `<button data-act="buy" data-id="${s.id}" ${!stock || this.eco.data.gold < price ? 'disabled' : ''}>` +
       `${stock ? `Купить за ${price} Gold` : 'Распродано'}</button>` +
-      `<small>Продажа: ${this.eco.sellValue(s.id)} Gold</small>`);
+      `<small>Продажа: ${this.eco.sellValue(s.id)} Gold</small>` +
+      (canStatTrak(s) ? this.statTrakOffer(s) : ''));
+  }
+
+  private statTrakOffer(s: Skin): string {
+    const price = priceOf(s, true);
+    const stock = stockOf(s.id, true);
+    return `${ST_BADGE}<button data-act="buy-st" data-id="${s.id}" ${!stock || this.eco.data.gold < price ? 'disabled' : ''}>` +
+      `${stock ? `ST за ${price} Gold (${stock} шт.)` : 'ST распродано'}</button>` +
+      `<small>Продажа ST: ${this.eco.sellValue(s.id, true)} Gold</small>`;
   }
 
   /** перерисовывает Рынок, когда начинается новое окно обновления */
@@ -1212,6 +1227,7 @@ export class UI {
     el.style.transform = 'translateX(0)';
     el.innerHTML = strip
       .map((s, i) => `<div class="item" data-rarity="${s.rarity}" style="--r:${RARITY_COLORS[s.rarity]}">` +
+        `${i === winIndex && item.stattrak ? ST_BADGE : ''}` +
         `${itemArt(s, i === winIndex ? item.pattern : undefined)}<span>${s.name}</span></div>`)
       .join('');
     $('roulette').hidden = false;
