@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import {
   Bot, allySlot, attackingTeam, botGoal, botWeapon, buildAgent, spawnFor,
 } from './bots';
@@ -7,10 +9,12 @@ import { DEFAULT_AGENTS, Economy, getSkin, patternTransform } from './economy';
 import { buildMap } from './map';
 import type { BombSite } from './map';
 import {
-  ANIM_TIME, ARMS_ORDER, CHARMS, DETAIL_PRESETS, KILLS_PER_LEVEL, KNIFE_ANIMS, MODES, RESOLUTION_PRESETS, SIDES,
+  ANIM_TIME, ARMS_ORDER, BUY_GRENADES, CHARMS, DETAIL_PRESETS, GRENADES, KILLS_PER_LEVEL, KNIFE_ANIMS, MODES, RESOLUTION_PRESETS, SIDES,
   TDM_TARGET, WEAPONS, otherSide,
 } from './types';
-import type { CharmId, GameMode, GunId, KillEvent, KnifeId, PatternStyle, Side, Team, WeaponId } from './types';
+import type {
+  CharmId, GameMode, GrenadeId, GunId, KillEvent, KnifeId, PatternStyle, Side, Skin, Team, WeaponId,
+} from './types';
 import { initDevMenu } from './dev';
 import { UI } from './ui';
 
@@ -24,6 +28,9 @@ const renderer = new THREE.WebGLRenderer({
   powerPreference: 'high-performance',
 });
 renderer.autoClear = false;
+
+/** окружение для отражений на металле; общее, поэтому dispose его не трогает */
+const envMap = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
 
 const fog = new THREE.Fog(0xe8c895, 40, 100);
 const scene = new THREE.Scene();
@@ -125,9 +132,11 @@ let matchDeaths = 0;
 let jumpLag = 0;
 let landDip = 0;
 let aiming = false;
-/** граната в руке; запас — одна на жизнь или раунд */
-let holdingFlash = false;
-let hasFlash = true;
+/** граната в руке и запас по видам */
+let nade: GrenadeId | null = null;
+const nades: Record<GrenadeId, number> = { he: 0, flash: 0, smoke: 0 };
+/** секунды с выдёргивания чеки, -1 — броска нет */
+let throwTime = -1;
 /** игрок сейчас в прыжке: от нажатия «Прыжок» до приземления */
 let jumping = false;
 let drawTime = 0;
@@ -139,6 +148,8 @@ let bobPhase = 0;
 let bobAmount = 0;
 let swayX = 0;
 let swayY = 0;
+let swayVX = 0;
+let swayVY = 0;
 let lastYaw = 0;
 let lastPitch = 0;
 const ammo = {} as Record<WeaponId, { ammo: number; reserve: number }>;
@@ -177,10 +188,41 @@ function tracer(from: THREE.Vector3, to: THREE.Vector3): void {
 // ---------- модели оружия ----------
 const lambert = (color: THREE.ColorRepresentation) => new THREE.MeshLambertMaterial({ color });
 
+/** мелкие царапины: общая карта шероховатости */
+const scratches = (() => {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#d8d8d8';
+  g.fillRect(0, 0, 128, 128);
+  for (let i = 0; i < 260; i++) {
+    const v = 150 + Math.floor(Math.random() * 105);
+    g.fillStyle = `rgb(${v},${v},${v})`;
+    g.fillRect(Math.random() * 128, Math.random() * 128, 3 + Math.random() * 18, 1);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+})();
+
+const pbr = (color: THREE.ColorRepresentation, metalness: number, roughness: number) =>
+  new THREE.MeshStandardMaterial({ color, metalness, roughness, roughnessMap: scratches, envMap, envMapIntensity: 0.7 });
+const gunMetal = () => pbr(0x2b2e36, 0.75, 0.42);
+const brightSteel = () => pbr(0xb8bec9, 0.9, 0.28);
+const polymer = () => pbr(0x1a1b20, 0.15, 0.7);
+const glassLens = () => new THREE.MeshStandardMaterial({
+  color: 0x38bdf8, emissive: 0x0b2a4a, metalness: 1, roughness: 0.05, envMap, envMapIntensity: 1.6,
+});
+
+/** [metalness, roughness] по стилю скина */
+const FINISH: Record<PatternStyle, [number, number]> = {
+  solid: [0.4, 0.5], gradient: [0.55, 0.3], neon: [0.35, 0.35], dragon: [0.5, 0.38], carbon: [0.3, 0.45], gold: [0.75, 0.26],
+};
+
 /** узор по стилю скина; pattern сдвигает и поворачивает его так же, как на иконке */
 function patterned(
   [a, b]: [string, string], repeat = 1, pattern?: number, style?: PatternStyle, glow = b,
-): THREE.MeshLambertMaterial {
+): THREE.MeshStandardMaterial {
   const size = DETAIL_PRESETS[eco.data.settings.detail].textureSize;
   const c = document.createElement('canvas');
   c.width = c.height = size;
@@ -246,7 +288,9 @@ function patterned(
     tex.rotation = t.rotation;
     tex.offset.set(t.offsetX, t.offsetY);
   }
-  const material = new THREE.MeshLambertMaterial({ map: tex });
+  const [metalness, roughness] = FINISH[style ?? 'solid'];
+  const material = pbr(0xffffff, metalness, roughness);
+  material.map = tex;
   if (style === 'neon') {
     material.emissive.set(0xffffff);
     material.emissiveMap = tex;
@@ -267,6 +311,84 @@ function add(
 }
 
 const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
+/** брусок со скруглёнными фасками */
+const soft = (w: number, h: number, d: number, r = Math.min(w, h, d) * 0.22) => new RoundedBoxGeometry(w, h, d, 2, r);
+const cyl = (r: number, length: number, r2 = r) => new THREE.CylinderGeometry(r, r2, length, 16);
+
+/** капсула или конус между двумя точками */
+function limb(
+  parent: THREE.Object3D, mat: THREE.Material, from: THREE.Vector3, to: THREE.Vector3, r: number, endR?: number,
+): THREE.Mesh {
+  const dir = to.clone().sub(from);
+  const length = dir.length();
+  const geo = endR === undefined ? new THREE.CapsuleGeometry(r, length, 4, 10)
+    : new THREE.CylinderGeometry(endR, r, length, 14);
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.copy(from).addScaledVector(dir, 0.5);
+  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+  parent.add(mesh);
+  return mesh;
+}
+
+/** планка Пикатинни от z0 до z1 на высоте y */
+function rail(parent: THREE.Object3D, mat: THREE.Material, z0: number, z1: number, y: number): void {
+  add(parent, box(0.022, 0.008, z1 - z0), mat, 0, y + 0.004, (z0 + z1) / 2);
+  for (let z = z0 + 0.006; z < z1 - 0.004; z += 0.018) add(parent, box(0.032, 0.007, 0.009), mat, 0, y + 0.0105, z);
+}
+
+/** оптика: труба, объектив и окуляр со стеклом, барабанчики, кольца крепления */
+function buildScope(parent: THREE.Object3D, y: number, z: number, length: number): void {
+  const metal = gunMetal();
+  const glass = glassLens();
+  const front = z - length / 2;
+  const back = z + length / 2;
+  add(parent, cyl(0.02, length), metal, 0, y, z, Math.PI / 2);
+  add(parent, cyl(0.031, 0.055, 0.021), metal, 0, y, front, -Math.PI / 2);
+  add(parent, cyl(0.026, 0.045, 0.021), metal, 0, y, back, Math.PI / 2);
+  add(parent, new THREE.CircleGeometry(0.027, 20), glass, 0, y, front - 0.029).rotation.y = Math.PI;
+  add(parent, new THREE.CircleGeometry(0.022, 20), glass, 0, y, back + 0.024);
+  add(parent, cyl(0.011, 0.022), brightSteel(), 0, y + 0.027, z);
+  add(parent, cyl(0.011, 0.022), brightSteel(), -0.027, y, z).rotation.z = Math.PI / 2;
+  for (const at of [z - length * 0.28, z + length * 0.28]) {
+    add(parent, new THREE.TorusGeometry(0.022, 0.005, 8, 18), metal, 0, y, at);
+    add(parent, box(0.016, 0.03, 0.014), metal, 0, y - 0.032, at);
+  }
+}
+
+// ---------- StatTrak ----------
+interface StScreen { canvas: HTMLCanvasElement; texture: THREE.CanvasTexture; }
+
+function drawScreen(screen: StScreen, kills: number): void {
+  const g = screen.canvas.getContext('2d')!;
+  g.fillStyle = '#120a02';
+  g.fillRect(0, 0, 128, 64);
+  g.strokeStyle = '#ff8a1f';
+  g.lineWidth = 4;
+  g.strokeRect(2, 2, 124, 60);
+  g.textAlign = 'center';
+  g.fillStyle = '#ffb14a';
+  g.font = 'bold 15px monospace';
+  g.fillText('StatTrak', 64, 21);
+  g.fillStyle = '#ff7a00';
+  g.font = 'bold 32px monospace';
+  g.fillText(String(Math.min(999999, kills)).padStart(6, '0'), 64, 52);
+  screen.texture.needsUpdate = true;
+}
+
+/** цифровой экран на левом борту (этот борт видит игрок) */
+function buildStatTrak(parent: THREE.Object3D, kills: number, x: number, y: number, z: number): StScreen {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 64;
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const screen = { canvas, texture };
+  drawScreen(screen, kills);
+  add(parent, soft(0.012, 0.034, 0.064), polymer(), x, y, z);
+  add(parent, new THREE.PlaneGeometry(0.056, 0.028), new THREE.MeshBasicMaterial({ map: texture }), x - 0.0065, y, z)
+    .rotation.y = -Math.PI / 2;
+  return screen;
+}
 
 /** Плоский клинок: x контура идёт вперёд, y вверх */
 function blade(draw: (s: THREE.Shape) => void): THREE.ExtrudeGeometry {
@@ -296,6 +418,8 @@ interface Model {
   slide: THREE.Group | null;
   /** вспышка у дула, только у огнестрела */
   flash: THREE.Group | null;
+  /** экранчик StatTrak */
+  screen: StScreen | null;
 }
 
 /** length, ствол, магазин: [длина, высота, наклон], приклад, прицел */
@@ -455,15 +579,16 @@ function buildNewGun(
 ): GunParts {
   const slide = new THREE.Group();
   let mag: THREE.Group | null = null;
-  const brass = lambert(0xd4a017);
-  const red = lambert(0xc0262d);
+  const brass = pbr(0xd4a017, 0.9, 0.3);
+  const red = pbr(0xc0262d, 0.2, 0.5);
   const part = (to: THREE.Object3D, mat: THREE.Material, w: number, h: number, d: number, x: number, y: number, z: number, rx = 0) =>
     add(to, box(w, h, d), mat, x, y, z, rx);
   const tube = (to: THREE.Object3D, mat: THREE.Material, r: number, length: number, y: number, z: number, x = 0) =>
     add(to, new THREE.CylinderGeometry(r, r, length, 10), mat, x, y, z, Math.PI / 2);
   const grip = () => {
     part(body, dark, 0.048, 0.12, 0.062, 0, -0.098, 0.065, -0.28);
-    add(body, new THREE.TorusGeometry(0.03, 0.005, 6, 14), dark, 0, -0.065, 0.005).rotation.y = Math.PI / 2;
+    add(body, new THREE.TorusGeometry(0.03, 0.005, 8, 18), dark, 0, -0.065, 0.005).rotation.y = Math.PI / 2;
+    add(body, soft(0.008, 0.032, 0.008), steel, 0, -0.058, 0.01, 0.3); // спусковой крючок
   };
   const magazine = (mat: THREE.Material, w: number, h: number, d: number, x: number, y: number, z: number, rx = 0) => {
     mag = new THREE.Group();
@@ -501,6 +626,7 @@ function buildNewGun(
       part(body, dark, 0.03, 0.02, 0.28, 0, 0.058, -0.08);
       part(body, dark, 0.012, 0.035, 0.012, 0, 0.083, -0.2);
       part(body, dark, 0.04, 0.035, 0.02, 0, 0.083, 0.04);
+      rail(body, dark, -0.18, 0.02, 0.066);
       tube(body, steel, 0.018, 0.07, 0.01, -0.325);
       for (const y of [0.025, -0.06]) part(body, dark, 0.022, 0.018, 0.2, 0, y, 0.2);
       part(body, paint, 0.045, 0.125, 0.025, 0, -0.02, 0.305);
@@ -546,6 +672,7 @@ function buildNewGun(
       tube(body, steel, 0.014, 0.26, -0.028, -0.38);
       tube(body, steel, 0.031, 0.05, 0.015, -0.62);
       for (const z of [-0.33, -0.27]) part(body, dark, 0.01, 0.07, 0.01, 0, 0.065, z);
+      rail(body, dark, -0.17, 0.02, 0.081);
       part(body, dark, 0.014, 0.014, 0.07, 0, 0.105, -0.3);
       for (const x of [-0.035, 0.035]) part(body, steel, 0.01, 0.01, 0.2, x, -0.05, -0.48, 0.15);
       part(body, paint, 0.066, 0.1, 0.22, 0, -0.025, 0.22);
@@ -567,7 +694,9 @@ function buildNewGun(
       tube(body, dark, 0.027, 0.22, 0.108, -0.09);
       tube(body, dark, 0.042, 0.07, 0.108, -0.22);
       tube(body, dark, 0.035, 0.05, 0.108, 0.035);
-      tube(body, lambert(0x38bdf8), 0.032, 0.004, 0.108, -0.257);
+      tube(body, glassLens(), 0.032, 0.004, 0.108, -0.257);
+      tube(body, glassLens(), 0.027, 0.004, 0.108, 0.062);
+      rail(body, dark, -0.5, -0.22, 0.036);
       part(body, steel, 0.022, 0.028, 0.022, 0, 0.14, -0.09);
       part(body, steel, 0.028, 0.022, 0.022, -0.035, 0.108, -0.09);
       for (const z of [-0.16, -0.02]) part(body, steel, 0.02, 0.04, 0.025, 0, 0.065, z);
@@ -593,13 +722,14 @@ function buildWeapon(id: WeaponId, stickers: string[] = []): Model {
   let charm: THREE.Group | null = null;
   let slide: THREE.Group | null = null;
   let muzzle: THREE.Group | null = null;
-  const dark = lambert(0x23252b);
-  const steel = lambert(0xaab0bc);
+  let screen: StScreen | null = null;
+  const dark = gunMetal();
+  const steel = brightSteel();
   const melee = WEAPONS[id].melee;
   const skin = eco.equippedSkin(id);
   const item = eco.equippedItem(id);
   const colors = skin?.colors ?? (melee ? ['#c9ced8', '#8a909c'] : ['#4a4f58', '#2b2f36']) as [string, string];
-  const paint = skin ? patterned(colors, melee ? 5 : 1, item?.pattern, skin.style, skin.glow) : lambert(colors[0]);
+  const paint = skin ? patterned(colors, melee ? 5 : 1, item?.pattern, skin.style, skin.glow) : pbr(colors[0], 0.55, 0.45);
 
   if (skin?.starter) buildStarterKnife(body);
   else switch (id) {
@@ -615,6 +745,7 @@ function buildWeapon(id: WeaponId, stickers: string[] = []): Model {
       muzzle = buildFlash(parts.flash);
       muzzle.position.set(0, 0.015, parts.tip - 0.01);
       body.add(muzzle);
+      if (item?.stattrak) screen = buildStatTrak(body, item.kills ?? 0, -parts.side - 0.008, 0.042, 0.03);
       stickers.forEach((sid, i) => {
         const color = getSkin(sid)?.colors[0] ?? '#ffffff';
         add(body, new THREE.CircleGeometry(0.022, 12), lambert(color), -parts.side - 0.002, 0, 0.05 - i * 0.055)
@@ -721,39 +852,86 @@ function buildWeapon(id: WeaponId, stickers: string[] = []): Model {
       break;
     default: {
       const [len, barrel, magazine, stock, scope] = GUNS[id as GunId];
+      const slot = WEAPONS[id].slot;
+      const pistol = slot === 'pistol';
+      const long = slot === 'rifle' || slot === 'sniper';
       const front = -len + 0.1;
-      add(body, box(0.075, 0.095, len), paint, 0, 0, -len / 2 + 0.1);
-      add(body, box(0.035, 0.035, barrel), dark, 0, 0.02, front - barrel / 2);
-      add(body, box(0.05, 0.13, 0.065), dark, 0, -0.095, 0.06, -0.25); // рукоять
-      if (WEAPONS[id].slot !== 'shotgun') {
+      const grip = polymer();
+      const tip = id === 'val' ? front - 0.32 : front - barrel;
+
+      add(body, soft(0.075, pistol ? 0.07 : 0.095, len, 0.012), pistol ? dark : paint, 0, pistol ? -0.012 : 0, -len / 2 + 0.1);
+      add(body, cyl(0.0155, barrel), dark, 0, 0.02, front - barrel / 2, Math.PI / 2);
+      if (id === 'mallard') add(body, cyl(0.0155, barrel), dark, 0, -0.014, front - barrel / 2, Math.PI / 2);
+      // рукоять, спусковая скоба и крючок
+      add(body, soft(0.05, 0.13, 0.064, 0.016), grip, 0, -0.095, 0.06, -0.25);
+      add(body, new THREE.TorusGeometry(0.028, 0.005, 8, 18), dark, 0, -0.06, 0.002).rotation.y = Math.PI / 2;
+      add(body, soft(0.008, 0.03, 0.008), steel, 0, -0.055, 0.006, 0.3);
+
+      if (slot !== 'shotgun') {
         mag = new THREE.Group();
+        const clip = new THREE.Group();
         if (magazine) {
-          add(mag, box(0.05, magazine[1], magazine[0]), id === 'akr' ? paint : dark, 0, -0.05 - magazine[1] / 2, -0.11, magazine[2]);
-          mag.userData.at = [0, -0.05 - magazine[1] / 2, -0.11];
+          const [depth, height, tilt] = magazine;
+          const at = [0, -0.05 - height / 2, -0.11];
+          clip.position.set(at[0], at[1], at[2]);
+          clip.rotation.x = tilt;
+          add(clip, soft(0.046, height, depth, 0.008), id === 'akr' ? paint : dark);
+          for (const z of [-depth * 0.22, depth * 0.22]) add(clip, box(0.05, height * 0.75, 0.006), grip, 0, 0, z);
+          add(clip, soft(0.054, 0.016, depth + 0.012), grip, 0, -height / 2, 0);
+          mag.userData.at = at;
         } else {
-          add(mag, box(0.036, 0.11, 0.045), steel, 0, -0.095, 0.06, -0.25); // спрятан в рукояти
+          add(clip, box(0.036, 0.11, 0.045), steel, 0, -0.095, 0.06, -0.25); // спрятан в рукояти
           mag.userData.at = [0, -0.095, 0.06];
         }
+        mag.add(clip);
         body.add(mag);
       }
+
       slide = new THREE.Group();
-      if (WEAPONS[id].slot === 'pistol') {
-        add(slide, box(0.079, 0.032, len), paint, 0, 0.036, -len / 2 + 0.1);
-        add(slide, box(0.082, 0.016, 0.035), dark, 0, 0.04, 0.07); // насечка
-        add(slide, box(0.012, 0.014, 0.012), dark, 0, 0.058, front + 0.02); // мушка
+      if (pistol) {
+        add(slide, soft(0.079, 0.036, len, 0.01), paint, 0, 0.036, -len / 2 + 0.1);
+        for (let i = 0; i < 5; i++) add(slide, box(0.082, 0.026, 0.004), dark, 0, 0.038, 0.082 - i * 0.011);
+        for (const x of [-0.014, 0.014]) add(slide, box(0.01, 0.014, 0.012), dark, x, 0.061, 0.075); // целик
+        add(slide, box(0.008, 0.014, 0.012), dark, 0, 0.061, front + 0.02); // мушка
+        add(slide, box(0.004, 0.018, 0.05), grip, -0.0395, 0.04, -0.03); // окно выброса гильз
+        add(body, new THREE.TorusGeometry(0.014, 0.004, 8, 16), steel, 0, 0.022, front - barrel - 0.002);
       } else {
-        add(body, box(0.004, 0.024, 0.12), dark, -0.039, 0.028, -0.08); // окно затвора
-        add(slide, box(0.022, 0.018, 0.045), steel, -0.047, 0.028, -0.11);
+        add(body, box(0.004, 0.026, 0.11), grip, -0.039, 0.018, -0.08); // окно затвора
+        add(body, box(0.004, 0.016, 0.07), steel, -0.0405, 0.018, -0.08); // сам затвор
+        add(slide, box(0.024, 0.012, 0.014), steel, -0.048, 0.028, -0.11);
+        add(slide, new THREE.SphereGeometry(0.012, 10, 8), steel, -0.062, 0.028, -0.11);
+        // насечки цевья
+        for (let i = 0; i < 5 && len > 0.33; i++) {
+          for (const x of [-0.0385, 0.0385]) add(body, box(0.003, 0.03, 0.012), grip, x, -0.014, front + 0.035 + i * 0.026);
+        }
+        if (id !== 'mallard') rail(body, dark, front + 0.02, 0.08, 0.046);
       }
       body.add(slide);
-      const tip = id === 'val' ? front - 0.32 : front - barrel;
-      muzzle = buildFlash(id === 'val' || id === 'usp' ? 0.5 : ['shotgun', 'sniper'].includes(WEAPONS[id].slot) ? 1.4 : 1);
+
+      // дульный тормоз
+      if (long && id !== 'val') {
+        add(body, cyl(0.024, 0.055), dark, 0, 0.02, tip + 0.028, Math.PI / 2);
+        for (let i = 0; i < 3; i++) add(body, new THREE.TorusGeometry(0.024, 0.003, 6, 18), steel, 0, 0.02, tip + 0.01 + i * 0.017);
+      }
+      muzzle = buildFlash(id === 'val' || id === 'usp' ? 0.5 : ['shotgun', 'sniper'].includes(slot) ? 1.4 : 1);
       muzzle.position.set(0, 0.02, tip - 0.01);
       body.add(muzzle);
-      if (stock) add(body, box(0.065, 0.085, 0.19), paint, 0, -0.025, 0.19);
-      if (scope) add(body, box(0.045, 0.05, 0.2), dark, 0, 0.085, -0.1);
-      if (id === 'val') add(body, box(0.065, 0.065, 0.3), dark, 0, 0.02, front - 0.17);
-      if (WEAPONS[id].slot === 'shotgun') add(body, box(0.06, 0.05, 0.16), paint, 0, -0.035, front - 0.12);
+
+      if (stock) {
+        add(body, cyl(0.018, 0.08), dark, 0, 0.005, 0.135, Math.PI / 2);
+        add(body, soft(0.058, 0.085, 0.14, 0.018), paint, 0, -0.025, 0.215);
+        add(body, soft(0.064, 0.11, 0.022), grip, 0, -0.03, 0.292);
+      }
+      if (scope) buildScope(body, 0.106, -0.08, slot === 'sniper' ? 0.24 : 0.14);
+      else if (!pistol && id !== 'mallard') {
+        add(body, box(0.008, 0.032, 0.012), dark, 0, 0.074, front + 0.03); // мушка
+        for (const x of [-0.012, 0.012]) add(body, box(0.008, 0.022, 0.012), dark, x, 0.07, 0.06);
+      }
+      if (id === 'val') add(body, cyl(0.032, 0.3), dark, 0, 0.02, front - 0.17, Math.PI / 2);
+      if (id === 'usp') add(body, cyl(0.022, barrel), dark, 0, 0.02, front - barrel / 2, Math.PI / 2);
+      if (slot === 'shotgun') add(body, soft(0.06, 0.05, 0.16), paint, 0, -0.035, front - 0.12);
+
+      if (item?.stattrak) screen = buildStatTrak(body, item.kills ?? 0, -0.046, 0.042, 0.03);
       stickers.forEach((sid, i) => {
         const color = getSkin(sid)?.colors[0] ?? '#ffffff';
         add(body, new THREE.CircleGeometry(0.022, 12), lambert(color), -0.039, 0, 0.04 - i * 0.055).rotation.y = -Math.PI / 2;
@@ -764,6 +942,10 @@ function buildWeapon(id: WeaponId, stickers: string[] = []): Model {
         body.add(charm);
       }
     }
+  }
+  // StatTrak на ножах — у рукояти
+  if (melee && item?.stattrak) {
+    screen = buildStatTrak(id === 'daggers' ? spins[0].children[0] : body, item.kills ?? 0, -0.026, 0.004, 0.08);
   }
   if (melee && id !== 'daggers') {
     const pivot = new THREE.Vector3(...(PIVOTS[id as KnifeId] ?? [0, 0, 0.07]));
@@ -776,14 +958,14 @@ function buildWeapon(id: WeaponId, stickers: string[] = []): Model {
   }
   if (id !== 'daggers') group.add(body);
   else group.add(...spins);
-  return { group, handles, spins, mag, charm, slide, flash: muzzle };
+  return { group, handles, spins, mag, charm, slide, flash: muzzle, screen };
 }
 
 function dispose(root: THREE.Object3D): void {
   root.traverse((o) => {
     const mesh = o as THREE.Mesh;
     if (!mesh.isMesh) return;
-    const mat = mesh.material as THREE.MeshLambertMaterial;
+    const mat = mesh.material as THREE.MeshStandardMaterial;
     mesh.geometry.dispose();
     mat.map?.dispose();
     mat.dispose();
@@ -793,46 +975,145 @@ function dispose(root: THREE.Object3D): void {
 let model: Model | null = null;
 let rightArm = new THREE.Group();
 let leftArm = new THREE.Group();
-/** исходное положение левой руки */
+/** исходные положения рук */
 const leftRest = new THREE.Vector3();
+const rightRest = new THREE.Vector3();
 
 const GUN_POS = new THREE.Vector3(0.22, -0.18, -0.45);
+/** левая рука, когда она не нужна: под экраном */
+const HIDDEN_HAND = new THREE.Vector3(-0.24, -0.5, 0.05);
 
-function buildArm(): THREE.Group {
+/** камуфляжная ткань рукава */
+function camo(base: string, spots: string[]): THREE.MeshStandardMaterial {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d')!;
+  g.fillStyle = base;
+  g.fillRect(0, 0, 64, 64);
+  for (let i = 0; i < 46; i++) {
+    g.fillStyle = spots[i % spots.length];
+    g.beginPath();
+    g.ellipse((i * 37) % 64, (i * 23 + (i % 5) * 7) % 64, 3 + (i % 5) * 1.6, 2 + (i % 3) * 1.5, i, 0, Math.PI * 2);
+    g.fill();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 2);
+  return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.95, metalness: 0 });
+}
+
+interface ArmSpec {
+  /** 1 — правая рука, -1 — левая */
+  hand: 1 | -1;
+  /** радиус того, что обхватывают пальцы */
+  radius: number;
+  /** поворот кисти: локальная ось Y идёт вдоль рукояти */
+  turn: THREE.Quaternion;
+  /** указательный палец лежит на спуске */
+  trigger?: boolean;
+}
+
+/** кисть в перчатке вокруг рукояти и предплечье в рукаве; начало координат — центр хвата */
+function buildArm({ hand, radius, turn, trigger }: ArmSpec): THREE.Group {
   const side = playing ? matchSide : eco.data.side;
   const gloves = eco.equippedGloves();
   const glovePattern = eco.data.items.find((i) => i.uid === eco.data.gloves)?.pattern;
-  const glovePaint = () => gloves
-    ? patterned(gloves.colors, 2, glovePattern, gloves.style, gloves.glow)
-    : lambert(SIDES[side].glove);
+  const skinPaint = gloves
+    ? patterned(gloves.colors, 3, glovePattern, gloves.style, gloves.glow) : pbr(SIDES[side].glove, 0.05, 0.85);
+  // ткань и кожа не блестят как металл
+  skinPaint.metalness = gloves?.style === 'gold' ? 0.55 : 0.1;
+  skinPaint.roughness = gloves?.style === 'gold' ? 0.35 : 0.75;
+  const leather = pbr(gloves?.colors[1] ?? '#15151a', 0.05, 0.8);
+  const guard = side === 'CT' ? pbr(0x22252d, 0.6, 0.35) : pbr(0x8f7a55, 0.85, 0.35);
+  const accent = pbr(gloves?.glow ?? SIDES[side].color, 0.5, 0.35);
+
   const agent = eco.equippedAgent(side);
-  const sleeve = agent === DEFAULT_AGENTS[side] ? SIDES[side].sleeve : agent.colors[0];
+  const sleeve = agent !== DEFAULT_AGENTS[side] ? camo(agent.colors[0], [agent.colors[1], '#1d1f24'])
+    : side === 'CT' ? camo('#1e2a47', ['#101a30', '#324269', '#0b1020'])
+      : camo('#c9782f', ['#e0a55a', '#a4561f', '#d9b987']);
+
   const arm = new THREE.Group();
-  add(arm, box(0.082, 0.082, 0.11), glovePaint());
-  if (gloves?.glow) add(arm, box(0.086, 0.014, 0.03), lambert(gloves.glow), 0, 0.044, -0.025); // накладка на костяшках
-  add(arm, box(0.1, 0.1, 0.35), lambert(sleeve), 0.04, -0.07, 0.21);
+  const fist = new THREE.Group();
+  fist.quaternion.copy(turn);
+  arm.add(fist);
+
+  /** точка на окружности вокруг рукояти: 0° — ладонь, 90° — спереди, 180° — противоположный бок */
+  const around = (deg: number, r: number, y: number) => {
+    const a = (deg * Math.PI) / 180;
+    return new THREE.Vector3(hand * Math.cos(a) * r, y, -Math.sin(a) * r);
+  };
+
+  // ладонь
+  add(fist, soft(0.028, 0.084, 0.058, 0.012), skinPaint, hand * (radius + 0.012), -0.002, 0.004);
+  add(fist, soft(0.006, 0.05, 0.036), guard, hand * (radius + 0.028), 0.002, 0.006);
+  add(fist, box(0.004, 0.006, 0.04), accent, hand * (radius + 0.032), 0.012, 0.006);
+
+  // четыре пальца по три фаланги
+  for (let i = 0; i < 4; i++) {
+    const y = 0.029 - i * 0.019;
+    const thick = i === 3 ? 0.0078 : 0.009;
+    const r = radius + thick * 0.8;
+    const points = trigger && i === 0
+      ? [around(20, r + 0.004, y), around(68, r + 0.01, y + 0.012), new THREE.Vector3(hand * 0.012, y + 0.018, -0.046),
+        new THREE.Vector3(-hand * 0.004, y + 0.018, -0.05)]
+      : [around(20, r + 0.003, y), around(80, r, y), around(145, r, y), around(205, r - 0.002, y)];
+    for (let k = 0; k < 3; k++) limb(fist, k === 2 ? leather : skinPaint, points[k], points[k + 1], thick - k * 0.0008);
+    // накладка на костяшке и на средней фаланге
+    const knuckle = around(42, radius + thick * 2, y);
+    add(fist, soft(0.012, 0.015, 0.016), guard, knuckle.x, knuckle.y, knuckle.z).rotation.y = hand * 0.75;
+    if (!(trigger && i === 0)) {
+      const mid = around(112, radius + thick * 1.8, y);
+      add(fist, new THREE.SphereGeometry(0.0055, 8, 6), accent, mid.x, mid.y, mid.z);
+    }
+  }
+
+  // большой палец обхватывает рукоять с другой стороны
+  const base = new THREE.Vector3(hand * (radius + 0.008), 0.022, 0.028);
+  const bend = new THREE.Vector3(hand * 0.006, 0.043, radius + 0.012);
+  const end = new THREE.Vector3(-hand * (radius + 0.004), 0.045, 0.006);
+  limb(fist, skinPaint, base, bend, 0.012);
+  limb(fist, leather, bend, end, 0.0095);
+
+  // запястье, ремешок и предплечье: локоть всегда уходит вниз, назад и в свою сторону
+  const wrist = new THREE.Vector3(hand * (radius + 0.012), -0.034, 0.03).applyQuaternion(turn);
+  const elbow = wrist.clone().add(new THREE.Vector3(hand * 0.11, -0.16, 0.3));
+  const at = (k: number) => wrist.clone().lerp(elbow, k);
+  limb(arm, skinPaint, new THREE.Vector3(hand * (radius + 0.012), -0.012, 0.012).applyQuaternion(turn), at(0.08), 0.029);
+  limb(arm, leather, at(0.07), at(0.17), 0.033, 0.035);
+  limb(arm, accent, at(0.105), at(0.125), 0.0355, 0.036);
+  const buckle = at(0.115);
+  add(arm, soft(0.018, 0.012, 0.022), brightSteel(), buckle.x - hand * 0.028, buckle.y + 0.024, buckle.z);
+  limb(arm, sleeve, at(0.16), at(1), 0.037, 0.056);
+  limb(arm, sleeve, at(0.17), at(0.25), 0.041, 0.043); // манжета
+  limb(arm, sleeve, at(0.62), at(0.68), 0.052, 0.053); // складка
   return arm;
 }
+
+const turnX = (angle: number) => new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), angle);
+/** вдоль клинка: рукоять лежит по оси Z */
+const ALONG_Z = turnX(-Math.PI / 2);
+/** поддерживающая рука: вдоль ствола, ладонью снизу */
+const UNDER = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2).multiply(ALONG_Z);
 
 function buildViewModel(): void {
   dispose(viewModel);
   viewModel.clear();
   const id = player.weapon;
   const w = WEAPONS[id];
-  if (holdingFlash) {
-    const group = buildSolar();
-    model = { group, handles: [], spins: [], mag: null, charm: null, slide: null, flash: null };
-    rightArm = buildArm();
-    leftArm = buildArm();
-    rightArm.position.set(0.01, -0.07, 0.06);
-    leftArm.position.set(-0.24, -0.5, 0.05);
+  if (nade) {
+    const group = buildGrenade(nade);
+    model = { group, handles: [], spins: [], mag: null, charm: null, slide: null, flash: null, screen: null };
+    rightArm = buildArm({ hand: 1, radius: 0.04, turn: turnX(-0.15) });
+    leftArm = buildArm({ hand: -1, radius: 0.012, turn: turnX(-0.4) });
+    rightRest.set(0, -0.012, 0);
+    leftRest.copy(HIDDEN_HAND);
+    rightArm.position.copy(rightRest);
+    leftArm.position.copy(leftRest);
     viewModel.add(group, rightArm, leftArm);
     return;
   }
   model = buildWeapon(id, eco.equippedItem(id)?.stickers);
-  rightArm = buildArm();
-  leftArm = buildArm();
-  rightArm.position.set(0.01, -0.07, 0.1);
 
   if (id === 'daggers') {
     // каждый кинжал в своей руке
@@ -843,21 +1124,32 @@ function buildViewModel(): void {
       const tilt = new THREE.Group();
       tilt.rotation.set(0.25, hand ? -0.35 : 0.45, 0);
       tilt.add(spin);
-      const arm = hand ? leftArm : rightArm;
-      arm.position.set(0.01, -0.06, 0.09);
+      const arm = buildArm({ hand: hand ? -1 : 1, radius: 0.017, turn: tilt.quaternion.clone().multiply(ALONG_Z) });
+      arm.position.set(0, 0, 0.055).applyQuaternion(tilt.quaternion);
+      if (hand) leftArm = arm;
+      else rightArm = arm;
       holder.add(tilt, arm);
       viewModel.add(holder);
     });
+    rightRest.copy(rightArm.position);
     leftRest.copy(leftArm.position);
     return;
   }
+
   if (w.melee) {
     model.group.rotation.set(0.15, 0.75, -0.2);
     model.group.scale.setScalar(1.2);
+    rightArm = buildArm({ hand: 1, radius: 0.021, turn: model.group.quaternion.clone().multiply(ALONG_Z) });
+    rightRest.set(0, -0.004, 0.08).multiplyScalar(1.2).applyQuaternion(model.group.quaternion);
+  } else {
+    rightArm = buildArm({ hand: 1, radius: 0.029, turn: turnX(-0.25), trigger: true });
+    rightRest.set(0, -0.09, 0.062);
   }
+  leftArm = buildArm({ hand: -1, radius: 0.042, turn: UNDER });
   // у пистолетов и ножей левая рука ждёт под экраном
-  if (w.melee || w.slot === 'pistol') leftRest.set(-0.24, -0.5, 0.05);
-  else leftRest.set(-0.06, -0.07, -0.2);
+  if (w.melee || w.slot === 'pistol') leftRest.copy(HIDDEN_HAND);
+  else leftRest.set(0, -0.004, Math.max(-0.22, 0.17 - (GUNS[id as GunId]?.[0] ?? 0.5)));
+  rightArm.position.copy(rightRest);
   leftArm.position.copy(leftRest);
   viewModel.add(model.group, rightArm, leftArm);
 }
@@ -942,7 +1234,8 @@ heroZone.addEventListener('touchmove', (e) => {
 const knifeButton = $('btn-knife');
 
 function setWeapon(id: WeaponId): void {
-  holdingFlash = false;
+  nade = null;
+  throwTime = -1;
   player.weapon = id;
   reloading = 0;
   cooldown = 0.3;
@@ -971,6 +1264,7 @@ function spawn(a: Actor): void {
   const at = spawnFor(map, bot ? bot.side : matchSide, bot ? bot.index : 2);
   if (mode === 'arms') a.weapon = armsWeapon(a);
   if (bot) { stunned.delete(bot); bot.spawn(at); return; }
+  restock(player.alive);
   player.pos.copy(at);
   player.hp = 100;
   player.alive = true;
@@ -978,7 +1272,6 @@ function spawn(a: Actor): void {
   pitch = lastPitch = 0;
   vy = 0;
   jumping = false;
-  hasFlash = true;
   jumpLag = landDip = 0;
   for (const w of Object.values(WEAPONS)) ammo[w.id] = { ammo: w.mag, reserve: w.reserve };
   setWeapon(player.weapon);
@@ -1021,6 +1314,7 @@ function startMatch(m: GameMode, side: Side): void {
   attackers = attackingTeam(side);
   round = 0;
   money = 800;
+  for (const g of BUY_GRENADES) nades[g] = 0;
   time = 600;
   freeze = roundOver = 0;
   bomb.visible = false;
@@ -1075,7 +1369,9 @@ function finish(won: boolean): void {
   ui.showResult(won ? 'Победа' : 'Поражение', `Счёт ${score.ally}:${score.enemy}, ваших убийств: ${player.kills}. Заберите награду в лобби.`);
 }
 
-function damage(attacker: Actor, victim: Actor, amount: number, flags: KillEvent['flags'] = {}): void {
+function damage(
+  attacker: Actor, victim: Actor, amount: number, flags: KillEvent['flags'] = {}, byGrenade = false,
+): void {
   if (!playing || !victim.alive || freeze > 0 || roundOver > 0) return;
   victim.hp -= amount;
   if (victim === player) ui.damageFlash();
@@ -1084,7 +1380,7 @@ function damage(attacker: Actor, victim: Actor, amount: number, flags: KillEvent
   victim.alive = false;
   victim.respawn = victim === player ? 0.8 : 1;
   if (victim !== player) (victim as Bot).mesh.visible = false;
-  else { releaseAll(); ui.notice('Вы убиты'); }
+  else { releaseAll(); throwTime = -1; ui.notice('Вы убиты'); }
   attacker.kills++;
   const nameOf = (a: Actor) => (a === player ? $('nickname').textContent ?? '' : (a as Bot).name);
   ui.killFeed({
@@ -1093,7 +1389,12 @@ function damage(attacker: Actor, victim: Actor, amount: number, flags: KillEvent
   });
   if (victim === player) matchDeaths++;
   if (attacker === player) {
-    eco.recordKill(player.weapon);
+    // гранатой не накручивается счётчик оружия и StatTrak
+    if (!byGrenade) {
+      eco.recordKill(player.weapon);
+      const item = eco.equippedItem(player.weapon);
+      if (model?.screen && item?.stattrak) drawScreen(model.screen, item.kills ?? 0);
+    }
     money = Math.min(16000, money + 300);
     ui.notice('Противник уничтожен', 900);
   }
@@ -1111,8 +1412,22 @@ function damage(attacker: Actor, victim: Actor, amount: number, flags: KillEvent
   }
 }
 
+const smokes: { pos: THREE.Vector3; age: number }[] = [];
+const sight = new THREE.Line3();
+const closest = new THREE.Vector3();
+/** проходит ли отрезок взгляда сквозь облако */
+function smoked(a: THREE.Vector3, b: THREE.Vector3): boolean {
+  sight.set(a, b);
+  return smokes.some((s) => s.age > 0.5 && s.age < SMOKE_TIME - 0.8
+    && sight.closestPointToPoint(s.pos, true, closest).distanceTo(s.pos) < GRENADES.smoke.radius * 0.8);
+}
+/** та же карта (все свойства читаются из оригинала), но с учётом дыма */
+const botMap: typeof map = Object.create(map, {
+  lineOfSight: { value: (a: THREE.Vector3, b: THREE.Vector3) => map.lineOfSight(a, b) && !smoked(a, b) },
+});
+
 const world: BotWorld = {
-  map,
+  map: botMap,
   actors,
   damage,
   tracer(from, to) {
@@ -1204,87 +1519,244 @@ const raycaster = new THREE.Raycaster();
 /** обратный луч: ищет дальнюю грань препятствия, чтобы измерить его толщину */
 const exitRay = new THREE.Raycaster();
 
-// ---------- граната Flash «Solar» ----------
-/** граната есть только у владельцев скина Solar; false — выдавать всем */
-const FLASH_NEEDS_SKIN = true;
-const FUSE = 1.6;
-const STUN = 3;
-const FLASH_RANGE = 18;
+// ---------- гранаты ----------
+/** выдёргивание чеки и замах, секунды */
+const PIN_TIME = 0.45;
+const SWING_TIME = 0.22;
+const SMOKE_TIME = 12;
+const BLAST_COLORS: Record<GrenadeId, [string, string]> = {
+  he: ['#4d5d3a', '#a3a86b'], flash: ['#8b94a5', '#e2e8f0'], smoke: ['#475569', '#94a3b8'],
+};
 
-function buildSolar(): THREE.Group {
+/** модель под надетый скин; чека — отдельная группа с именем pin */
+function buildGrenade(id: GrenadeId): THREE.Group {
+  const skin: Skin | undefined = eco.equippedGrenadeSkin(id);
+  const colors = skin?.colors ?? BLAST_COLORS[id];
+  const paint = patterned(colors, id === 'he' ? 3 : 2, undefined, skin?.style ?? 'solid', skin?.glow);
+  const trim = pbr(skin?.glow ?? colors[1], 0.7, 0.3);
+  const metal = brightSteel();
+  const dark = gunMetal();
   const group = new THREE.Group();
-  const gold = new THREE.MeshLambertMaterial({ color: 0xd4a017, emissive: 0x4a3200 });
-  const light = new THREE.MeshLambertMaterial({ color: 0xfef3c7, emissive: 0x8a7a40 });
-  add(group, new THREE.CylinderGeometry(0.038, 0.038, 0.11, 14), gold);
-  for (const y of [-0.035, 0.035]) add(group, new THREE.CylinderGeometry(0.041, 0.041, 0.012, 14), light, 0, y);
-  add(group, new THREE.CylinderGeometry(0.018, 0.024, 0.03, 10), light, 0, 0.07);
-  add(group, box(0.012, 0.075, 0.018), gold, 0, 0.045, 0.043);
-  add(group, new THREE.TorusGeometry(0.018, 0.004, 6, 14), light, 0.024, 0.088);
+
+  if (id === 'he') {
+    add(group, new THREE.SphereGeometry(0.044, 24, 18), paint).scale.y = 1.18;
+    for (const y of [-0.025, 0, 0.025]) {
+      add(group, new THREE.TorusGeometry(0.044 * Math.sqrt(1 - (y / 0.052) ** 2), 0.0022, 6, 32), dark, 0, y).rotation.x = Math.PI / 2;
+    }
+    for (let i = 0; i < 4; i++) {
+      add(group, new THREE.TorusGeometry(0.0445, 0.0018, 6, 32), dark).rotation.y = (i * Math.PI) / 4;
+      group.children[group.children.length - 1].scale.y = 1.18;
+    }
+  } else {
+    const r = id === 'flash' ? 0.033 : 0.038;
+    add(group, cyl(r, 0.108), paint);
+    for (const y of [-0.056, 0.056]) add(group, cyl(r + 0.004, 0.012), id === 'flash' ? metal : dark, 0, y);
+    for (const y of [-0.034, 0.034]) add(group, new THREE.TorusGeometry(r, 0.0028, 8, 28), trim, 0, y).rotation.x = Math.PI / 2;
+    if (id === 'flash') {
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        add(group, new THREE.SphereGeometry(0.006, 8, 6), dark, Math.cos(a) * (r - 0.002), i < 8 ? -0.014 : 0.014, Math.sin(a) * (r - 0.002));
+      }
+    }
+  }
+
+  // запал и рычаг
+  add(group, cyl(0.015, 0.02, 0.019), metal, 0, 0.067);
+  add(group, cyl(0.009, 0.014), dark, 0, 0.083);
+  add(group, soft(0.016, 0.007, 0.045), metal, 0, 0.088, 0.018);
+  add(group, soft(0.016, 0.085, 0.007), metal, 0, 0.05, 0.045, 0.06);
+  const pin = new THREE.Group();
+  pin.name = 'pin';
+  add(pin, cyl(0.003, 0.034), metal, -0.005, 0.08).rotation.z = Math.PI / 2;
+  add(pin, new THREE.TorusGeometry(0.019, 0.0036, 8, 24), metal, -0.04, 0.08);
+  group.add(pin);
   return group;
 }
 
-const grenades: { mesh: THREE.Group; vel: THREE.Vector3; fuse: number }[] = [];
+const flying: { id: GrenadeId; mesh: THREE.Group; vel: THREE.Vector3; fuse: number }[] = [];
 const stunned = new Map<Bot, number>();
 let blind = 0;
+let shake = 0;
+const effects: { obj: THREE.Object3D; age: number; life: number; tick(age: number): void; free(): void }[] = [];
 
-const flashButton = document.createElement('button');
-flashButton.id = 'btn-grenade';
-flashButton.className = 'act';
-flashButton.textContent = 'Solar';
-flashButton.hidden = true;
-flashButton.style.cssText = 'right:calc(100px + var(--sar));bottom:calc(185px + var(--sab));' +
-  'width:56px;height:56px;border-color:#facc15;color:#fde68a';
+const grenadeButton = document.createElement('button');
+grenadeButton.id = 'btn-grenade';
+grenadeButton.className = 'act';
+grenadeButton.hidden = true;
+grenadeButton.style.cssText = 'right:calc(100px + var(--sar));bottom:calc(185px + var(--sab));' +
+  'width:60px;height:60px;font-size:12px;border-width:2px';
 const blindScreen = document.createElement('div');
 blindScreen.style.cssText = 'inset:0;pointer-events:none;background:#fffbeb;opacity:0';
-$('hud').prepend(blindScreen);
-$('hud').append(flashButton);
+const fogScreen = document.createElement('div');
+fogScreen.style.cssText = 'inset:0;pointer-events:none;background:#9ca3af;opacity:0';
+$('hud').prepend(fogScreen, blindScreen);
+$('hud').append(grenadeButton);
 
-const canFlash = (): boolean =>
-  hasFlash && mode !== 'arms' && (!FLASH_NEEDS_SKIN || eco.data.items.some((i) => i.skinId === 'grenade-solar'));
+/** владельцы скина Solar, как и раньше, получают одну Flash бесплатно */
+function restock(survived: boolean): void {
+  // в раундах выжившие сохраняют купленное
+  for (const g of BUY_GRENADES) {
+    if (mode === 'arms') nades[g] = 0;
+    else if (!roundMode()) nades[g] = 1;
+    else if (!survived) nades[g] = 0;
+  }
+  if (mode !== 'arms' && eco.data.items.some((i) => i.skinId === 'grenade-solar')) nades.flash = 1;
+}
 
-function toggleFlash(): void {
-  if (holdingFlash) return setWeapon(player.weapon);
-  if (!canFlash()) return;
-  holdingFlash = true;
+/** HE → Flash → Smoke → обратно к оружию */
+function cycleGrenade(): void {
+  if (throwTime >= 0) return;
+  const next = BUY_GRENADES.slice(nade ? BUY_GRENADES.indexOf(nade) + 1 : 0).find((g) => nades[g] > 0);
+  if (!next) {
+    if (nade) setWeapon(player.weapon);
+    return;
+  }
+  nade = next;
   aiming = false;
   reloading = 0;
   inspectTime = -1;
   flash = 0;
   drawTime = 0;
+  cooldown = 0.25;
   buildViewModel();
 }
 
-function throwFlash(): void {
+function updateGrenadeButton(): void {
+  const owned = BUY_GRENADES.some((g) => nades[g] > 0);
+  grenadeButton.hidden = !player.alive || mode === 'arms' || !owned;
+  const shown = nade ?? BUY_GRENADES.find((g) => nades[g] > 0);
+  if (!shown) return;
+  grenadeButton.textContent = GRENADES[shown].name;
+  grenadeButton.style.borderColor = GRENADES[shown].color;
+  grenadeButton.classList.toggle('on', !!nade);
+}
+
+function releaseGrenade(id: GrenadeId): void {
   const dir = camera.getWorldDirection(new THREE.Vector3());
-  const mesh = buildSolar();
+  const mesh = buildGrenade(id);
+  mesh.remove(mesh.getObjectByName('pin')!);
   mesh.scale.setScalar(1.6);
   mesh.position.copy(camera.position).addScaledVector(dir, 0.4);
   scene.add(mesh);
   const vel = dir.multiplyScalar(16);
   vel.y += 3;
-  grenades.push({ mesh, vel, fuse: FUSE });
-  hasFlash = false;
+  flying.push({ id, mesh, vel, fuse: GRENADES[id].fuse });
+  nades[id] = Math.max(0, nades[id] - 1);
   setWeapon(player.weapon);
   // палец остаётся на «Огонь»: не даём сразу начать стрелять
   for (const [touch, role] of roles) if (role === 'fire') roles.set(touch, 'look');
 }
 
-function detonate(at: THREE.Vector3): void {
+/** мягкое пятно для дыма, пламени и вспышки */
+const puff = (() => {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d')!;
+  const fill = g.createRadialGradient(32, 32, 2, 32, 32, 31);
+  fill.addColorStop(0, 'rgba(255,255,255,1)');
+  fill.addColorStop(0.55, 'rgba(255,255,255,.85)');
+  fill.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = fill;
+  g.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(c);
+})();
+
+const sprite = (color: THREE.ColorRepresentation, additive = false) => new THREE.Sprite(new THREE.SpriteMaterial({
+  map: puff, color, transparent: true, depthWrite: false,
+  blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+}));
+
+/** набор спрайтов с общей анимацией; материалы освобождаются вместе с эффектом */
+function burst(
+  at: THREE.Vector3, sprites: THREE.Sprite[], life: number, tick: (s: THREE.Sprite, i: number, age: number) => void,
+): void {
+  const group = new THREE.Group();
+  group.position.copy(at);
+  group.add(...sprites);
+  scene.add(group);
+  const update = (age: number) => sprites.forEach((s, i) => tick(s, i, age));
+  update(0);
+  effects.push({ obj: group, age: 0, life, tick: update, free: () => sprites.forEach((s) => s.material.dispose()) });
+}
+
+/** равномерные направления на полусфере */
+const spread = (i: number, n: number) => {
+  const y = (i + 0.5) / n;
+  const r = Math.sqrt(1 - y * y);
+  return new THREE.Vector3(Math.cos(i * 2.4) * r, y, Math.sin(i * 2.4) * r);
+};
+
+function explode(at: THREE.Vector3): void {
+  shotSound(1, 500);
+  shotSound(0.8, 1800);
+  const { radius, damage: power } = GRENADES.he;
+  const center = at.clone().setY(at.y + 0.3);
+  for (const b of bots) {
+    const chest = b.pos.clone().setY(b.pos.y + 1.1);
+    const d = chest.distanceTo(center);
+    if (b.alive && b.team !== player.team && d < radius && map.lineOfSight(center, chest)) {
+      damage(player, b, power * (1 - d / radius), {}, true);
+    }
+  }
+  shake = Math.max(shake, 1 - at.distanceTo(player.pos) / 20);
+  const count = 30;
+  burst(center, Array.from({ length: count }, (_, i) => sprite(i % 3 ? 0xff8a1f : i % 2 ? 0xfff1b8 : 0x3f3a36, i % 3 > 0)),
+    1.1, (s, i, age) => {
+      const k = 1 - (1 - Math.min(1, age / 1.1)) ** 3;
+      s.position.copy(spread(i, count)).multiplyScalar(k * (1.5 + (i % 4)));
+      s.scale.setScalar(0.6 + k * 2.2);
+      s.material.opacity = 1 - age / 1.1;
+    });
+}
+
+function flashBang(at: THREE.Vector3): void {
   shotSound(1, 5000);
   for (const b of bots) {
     const head = b.pos.clone().setY(b.pos.y + 1.6);
-    if (b.alive && b.team !== player.team && head.distanceTo(at) < FLASH_RANGE && map.lineOfSight(at, head)) stunned.set(b, STUN);
+    if (b.alive && b.team !== player.team && head.distanceTo(at) < GRENADES.flash.radius && botMap.lineOfSight(at, head)) {
+      stunned.set(b, GRENADES.flash.duration);
+    }
   }
   const eyes = player.pos.clone().setY(player.pos.y + 1.6);
   const to = at.clone().sub(eyes);
   const facing = camera.getWorldDirection(new THREE.Vector3()).dot(to.clone().normalize());
-  if (player.alive && to.length() < FLASH_RANGE && facing > 0.3 && map.lineOfSight(eyes, at)) blind = 2;
+  if (player.alive && to.length() < GRENADES.flash.radius && facing > 0.3 && botMap.lineOfSight(eyes, at)) blind = 2;
+  burst(at, [sprite(0xffffff, true)], 0.35, (s, _, age) => {
+    s.scale.setScalar(1 + age * 22);
+    s.material.opacity = 1 - age / 0.35;
+  });
+}
+
+function smokeCloud(at: THREE.Vector3): void {
+  shotSound(0.6, 900);
+  const center = at.clone().setY(map.groundHeight(at, 0.35) + 1.2);
+  smokes.push({ pos: center, age: 0 });
+  const radius = GRENADES.smoke.radius;
+  const count = 46;
+  const tint = eco.equippedGrenadeSkin('smoke')?.colors[1];
+  const grey = new THREE.Color(0xb8bcc4);
+  if (tint) grey.lerp(new THREE.Color(tint), 0.25);
+  burst(center, Array.from({ length: count }, (_, i) => sprite(grey.clone().multiplyScalar(0.82 + (i % 5) * 0.06))),
+    SMOKE_TIME, (s, i, age) => {
+      const grow = ease(clamp01(age / 1.2));
+      const dir = spread(i, count);
+      const drift = Math.sin(age * 0.7 + i) * 0.18;
+      s.position.set(dir.x * radius * 0.72 * grow + drift, (dir.y * 2.6 - 0.9) * grow, dir.z * radius * 0.72 * grow - drift);
+      s.scale.setScalar(0.4 + grow * (2.6 + (i % 3) * 0.4));
+      s.material.opacity = 0.93 * clamp01((SMOKE_TIME - age) / 2);
+      s.material.rotation = i + age * (i % 2 ? 0.15 : -0.15);
+    });
 }
 
 function updateGrenades(dt: number): void {
   blind = Math.max(0, blind - dt);
-  for (let i = grenades.length - 1; i >= 0; i--) {
-    const g = grenades[i];
+  shake = Math.max(0, shake - dt * 2.5);
+  if (throwTime >= 0 && nade && player.alive) {
+    throwTime += dt;
+    if (throwTime >= PIN_TIME + SWING_TIME) releaseGrenade(nade);
+  }
+  for (let i = flying.length - 1; i >= 0; i--) {
+    const g = flying[i];
     g.vel.y -= 12 * dt;
     const step = g.vel.clone().multiplyScalar(dt);
     const length = step.length();
@@ -1296,19 +1768,34 @@ function updateGrenades(dt: number): void {
       g.vel.reflect(normal).multiplyScalar(0.45);
     } else g.mesh.position.add(step);
     g.mesh.rotation.x += dt * 9;
+    g.mesh.rotation.z += dt * 4;
     if ((g.fuse -= dt) > 0) continue;
-    detonate(g.mesh.position);
+    const at = g.mesh.position.clone();
+    flying.splice(i, 1);
     scene.remove(g.mesh);
     dispose(g.mesh);
-    grenades.splice(i, 1);
+    if (g.id === 'he') explode(at);
+    else if (g.id === 'flash') flashBang(at);
+    else smokeCloud(at);
+  }
+  for (const s of smokes) s.age += dt;
+  while (smokes.length && smokes[0].age >= SMOKE_TIME) smokes.shift();
+  for (let i = effects.length - 1; i >= 0; i--) {
+    const e = effects[i];
+    e.age += dt;
+    if (e.age < e.life) { e.tick(e.age); continue; }
+    scene.remove(e.obj);
+    e.free();
+    effects.splice(i, 1);
   }
 }
 
 function clearGrenades(): void {
-  grenades.forEach((g) => { scene.remove(g.mesh); dispose(g.mesh); });
-  grenades.length = 0;
+  flying.forEach((g) => { scene.remove(g.mesh); dispose(g.mesh); });
+  effects.forEach((e) => { scene.remove(e.obj); e.free(); });
+  flying.length = effects.length = smokes.length = 0;
   stunned.clear();
-  blind = 0;
+  blind = shake = 0;
 }
 
 /** толщина препятствия, которую пуля ещё пробивает, в метрах карты */
@@ -1317,7 +1804,7 @@ const WALLBANG_THICKNESS = 1.2;
 function reload(): void {
   const w = WEAPONS[player.weapon];
   const a = ammo[player.weapon];
-  if (holdingFlash || w.melee || reloading > 0 || a.ammo >= w.mag || a.reserve <= 0) return;
+  if (nade || w.melee || reloading > 0 || a.ammo >= w.mag || a.reserve <= 0) return;
   reloading = w.reload;
   aiming = false;
   inspectTime = -1;
@@ -1327,7 +1814,10 @@ function shoot(): void {
   const w = WEAPONS[player.weapon];
   const a = ammo[player.weapon];
   if (cooldown > 0 || reloading > 0 || freeze > 0) return;
-  if (holdingFlash) return throwFlash();
+  if (nade) {
+    if (throwTime < 0) throwTime = 0;
+    return;
+  }
   if (!w.melee) {
     if (a.ammo <= 0) { reload(); return; }
     a.ammo--;
@@ -1408,13 +1898,13 @@ function onButton(id: string): void {
     vy = 6.2;
     jumping = true;
   }
-  if (id === 'btn-grenade') toggleFlash();
+  if (id === 'btn-grenade') cycleGrenade();
   if (id === 'btn-reload') reload();
-  if (id === 'btn-aim' && !holdingFlash && WEAPONS[player.weapon].zoomFov && reloading <= 0) {
+  if (id === 'btn-aim' && !nade && WEAPONS[player.weapon].zoomFov && reloading <= 0) {
     aiming = !aiming;
     inspectTime = -1;
   }
-  if (id === 'btn-inspect' && !holdingFlash && reloading <= 0 && !aiming) inspectTime = 0;
+  if (id === 'btn-inspect' && !nade && reloading <= 0 && !aiming) inspectTime = 0;
   if (id === 'btn-knife' && mode !== 'arms') setWeapon(WEAPONS[player.weapon].melee ? primary : eco.data.knife);
 }
 
@@ -1496,7 +1986,16 @@ $('btn-buy').addEventListener('click', () => {
     primary = w;
     ammo[w] = { ammo: WEAPONS[w].mag, reserve: WEAPONS[w].reserve };
     setWeapon(w);
-  }, held);
+  }, held, (g) => {
+    if (nades[g] > 0) { ui.notice(`${GRENADES[g].name} уже есть`); return false; }
+    if (paid) {
+      if (freeze <= 0 || money < GRENADES[g].buyPrice) return false;
+      money -= GRENADES[g].buyPrice;
+    }
+    nades[g] = 1;
+    ui.notice(paid ? `Куплено: ${GRENADES[g].name}. Остаток $${money}` : `Получено: ${GRENADES[g].name}`);
+    return true;
+  });
 });
 
 ui.roster = () => actors().map((a) => {
@@ -1590,8 +2089,7 @@ function update(dt: number): void {
   $('btn-use').hidden = !canUse(player);
   $('btn-use').textContent = planted ? 'Разминировать' : 'Установить';
   $('btn-aim').classList.toggle('on', aiming);
-  flashButton.hidden = !player.alive || !canFlash();
-  flashButton.classList.toggle('on', holdingFlash);
+  updateGrenadeButton();
 
   ui.updateHud({
     hp: player.hp,
@@ -1652,8 +2150,11 @@ interface Pose { pos: THREE.Vector3; rot: THREE.Euler; }
 
 /** у каждого ножа свои движения: доставание, удар и осмотр */
 function animateKnife(m: Model, pose: Pose): void {
-  const style = KNIFE_ANIMS[player.weapon as KnifeId];
+  const knife = player.weapon as KnifeId;
+  const style = KNIFE_ANIMS[knife];
+  const name = eco.equippedSkin(knife)?.baseName;
   const draw = clamp01(drawTime / ANIM_TIME.draw);
+  const left = 1 - ease(draw);
   const hit = attackTime < ANIM_TIME.attack ? Math.sin((attackTime / ANIM_TIME.attack) * Math.PI) : 0;
   const t = inspectTime < 0 ? 0 : clamp01(inspectTime / ANIM_TIME.inspect);
   const show = inspectTime < 0 ? 0 : seg(t, 0, 0.15) - seg(t, 0.85, 1);
@@ -1666,48 +2167,111 @@ function animateKnife(m: Model, pose: Pose): void {
       const holder = spin.parent!.parent!;
       holder.position.set((hand ? -0.36 : 0) + dir * (-0.1 * stab - 0.08 * show), 0.05 * show, -0.17 * stab);
       holder.rotation.set(-0.25 * stab, dir * 0.15 * show, dir * 0.4 * stab);
+      // крутятся по очереди, подлетают и встречаются крест-накрест
+      const air = bump(t, 0.12 + hand * 0.12, 0.52 + hand * 0.12);
+      spin.position.y = air * 0.1;
       spin.rotation.set(
-        dir * TURN * 2 * (1 - ease(draw)) + TURN * 2 * seg(t, 0.1 + hand * 0.08, 0.42 + hand * 0.08),
-        dir * bump(t, 0.5, 0.9) * 0.9,
-        dir * TURN * seg(t, 0.6, 0.85),
+        dir * TURN * 2 * left + TURN * 3 * seg(t, 0.1 + hand * 0.12, 0.54 + hand * 0.12),
+        dir * bump(t, 0.62, 0.92) * 1.3,
+        dir * TURN * seg(t, 0.66, 0.9),
       );
     });
     return;
   }
 
-  pose.pos.x -= hit * 0.18 + show * 0.1;
+  // колющие ножи бьют вперёд, остальные рубят
+  const stabbing = knife === 'stiletto' || knife === 'sting' || knife === 'tanto';
+  const side = attackCount % 2 ? 1 : -1;
+  if (stabbing) {
+    pose.pos.z -= hit * 0.28;
+    pose.pos.x -= hit * 0.12;
+    pose.rot.y += hit * 0.35;
+  } else {
+    pose.pos.x -= hit * 0.18;
+    pose.pos.z -= hit * 0.15;
+    pose.rot.x -= hit * (knife === 'kukri' ? 0.9 : 0.4);
+    pose.rot.y += hit * 0.8;
+    pose.rot.z += hit * 0.6 * side;
+  }
+  pose.pos.x -= show * 0.1;
   pose.pos.y += show * 0.04;
-  pose.pos.z -= hit * 0.15;
-  pose.rot.x -= hit * 0.4;
-  pose.rot.y += hit * 0.8;
-  pose.rot.z += hit * 0.5 * (attackCount % 2 ? 1 : -1);
 
   const spin = m.spins[0];
-  spin.rotation.set(0, 0, 0);
-  const pivot = PIVOTS[player.weapon as KnifeId] ?? [0, 0, 0.07];
+  const pivot = PIVOTS[knife] ?? [0, 0, 0.07];
   spin.position.set(...pivot);
+  spin.rotation.set(0, 0, 0);
+  const r = spin.rotation;
 
   if (style === 'flip') {
     const open = seg(drawTime, 0.1, ANIM_TIME.draw);
     const fold = (1 - open) * Math.PI;
-    const right = TURN * (seg(t, 0.05, 0.3) + seg(t, 0.55, 0.75));
-    const left = TURN * (seg(t, 0.3, 0.5) + seg(t, 0.75, 0.95));
-    const flick = attackTime < ANIM_TIME.attack ? hit * 2.2 : 0;
-    m.handles[0].rotation.x = -fold - left;
-    m.handles[1].rotation.x = fold + right + flick;
-    spin.rotation.z = TURN * seg(t, 0.4, 0.65);
-    spin.rotation.y = show * 0.5;
-  } else if (style === 'ring') {
-    // прокрутка на пальце вокруг кольца
-    spin.rotation.x = TURN * (1 - ease(draw)) + TURN * 3 * seg(t, 0.08, 0.35) - TURN * 2 * seg(t, 0.68, 0.92);
-    spin.rotation.z = show * 0.4 * Math.sin(t * TURN * 1.5);
-    spin.rotation.y = bump(t, 0.35, 0.68) * 1.1;
+    const rightFlip = TURN * (seg(t, 0.05, 0.3) + seg(t, 0.55, 0.75));
+    const leftFlip = TURN * (seg(t, 0.3, 0.5) + seg(t, 0.75, 0.95));
+    m.handles[0].rotation.x = -fold - leftFlip;
+    m.handles[1].rotation.x = fold + rightFlip + (attackTime < ANIM_TIME.attack ? hit * 2.2 : 0);
+    r.z = TURN * seg(t, 0.4, 0.65);
+    r.y = show * 0.5;
+    spin.position.y += bump(t, 0.42, 0.7) * 0.09;
+  } else if (name === 'Fang') {
+    // двойной обратный хват: кольцо, переворот, снова кольцо
+    r.x = -TURN * left - TURN * 2 * seg(t, 0.06, 0.3) + TURN * 4 * seg(t, 0.55, 0.88);
+    r.y = bump(t, 0.28, 0.58) * Math.PI;
+    r.z = TURN * seg(t, 0.32, 0.54);
+  } else if (name === 'Scorpion') {
+    // кунай на цепи: выброс вперёд с вращением и возврат
+    const fly = bump(t, 0.2, 0.62);
+    spin.position.z -= fly * 0.4;
+    spin.position.y += fly * 0.06;
+    r.x = TURN * left - TURN * 3 * seg(t, 0.2, 0.62);
+    r.z = TURN * 2 * seg(t, 0.68, 0.94);
+  } else if (knife === 'karambit') {
+    r.x = TURN * left + TURN * 3 * seg(t, 0.08, 0.38) - TURN * 2 * seg(t, 0.68, 0.92);
+    r.z = show * 0.4 * Math.sin(t * TURN * 1.5);
+    r.y = bump(t, 0.38, 0.68) * 1.1;
+  } else if (knife === 'kunai') {
+    r.x = TURN * 2 * left + TURN * 4 * seg(t, 0.1, 0.45);
+    spin.position.y += bump(t, 0.52, 0.84) * 0.15;
+    r.z = TURN * 2 * seg(t, 0.52, 0.84);
+  } else if (knife === 'm9') {
+    // подброс с двумя оборотами
+    const air = clamp01((t - 0.42) / 0.34);
+    r.x = left * Math.PI + TURN * 2 * ease(air);
+    r.z = bump(t, 0.08, 0.42) * 1.5;
+    r.y = bump(t, 0.1, 0.42) * 0.8;
+    spin.position.y += Math.sin(air * Math.PI) * 0.18;
+  } else if (knife === 'tanto') {
+    // перекат вокруг клинка и строгий разворот
+    r.z = left * TURN + TURN * seg(t, 0.12, 0.34) - TURN * seg(t, 0.66, 0.86);
+    r.y = bump(t, 0.34, 0.66) * 1.5;
+    r.x = bump(t, 0.4, 0.6) * -0.5;
+  } else if (knife === 'kukri') {
+    // тяжёлый «вертолёт» плашмя
+    r.x = left * Math.PI * 1.5;
+    r.z = show * 1.3;
+    r.y = TURN * 2 * seg(t, 0.15, 0.6);
+    spin.position.y += bump(t, 0.15, 0.6) * 0.08;
+    r.x += TURN * seg(t, 0.66, 0.9);
+  } else if (knife === 'stiletto') {
+    r.y = TURN * left;
+    r.x = TURN * 5 * seg(t, 0.1, 0.5);
+    r.z = TURN * 2 * seg(t, 0.56, 0.86);
+    spin.position.y += bump(t, 0.56, 0.86) * 0.13;
+  } else if (knife === 'mantis') {
+    // восьмёрка
+    const w = seg(t, 0.1, 0.9) * TURN * 2;
+    spin.position.x += Math.sin(w) * 0.07 * show;
+    spin.position.y += Math.sin(w * 2) * 0.04 * show;
+    r.x = TURN * 2 * left + w;
+    r.z = Math.sin(w) * 0.9 * show;
+  } else if (knife === 'sting') {
+    // жезл: крутится плашмя и завершается выпадом
+    r.x = left * Math.PI;
+    r.y = TURN * 3 * seg(t, 0.1, 0.62);
+    r.z = bump(t, 0.1, 0.62) * 0.6;
+    spin.position.z -= bump(t, 0.68, 0.9) * 0.18;
   } else {
-    const air = clamp01((t - 0.45) / 0.33);
-    spin.rotation.x = (1 - ease(draw)) * Math.PI + TURN * 2 * ease(air);
-    spin.rotation.z = bump(t, 0.1, 0.45) * 1.4 - bump(t, 0.8, 0.97) * 0.4;
-    spin.rotation.y = bump(t, 0.12, 0.45) * 0.8;
-    spin.position.y += Math.sin(air * Math.PI) * 0.17;
+    r.x = left * Math.PI + TURN * seg(t, 0.2, 0.5);
+    r.z = TURN * seg(t, 0.55, 0.85);
   }
 }
 
@@ -1739,7 +2303,7 @@ function animateGun(m: Model, pose: Pose): void {
       const out = seg(p, 0.24, 0.44) - seg(p, 0.54, 0.74);
       m.mag.position.y = -out * 0.4;
       const [x, y, z] = m.mag.userData.at as number[];
-      leftArm.position.lerp(new THREE.Vector3(x - 0.04, y - 0.05 - out * 0.4, z), reach);
+      leftArm.position.lerp(new THREE.Vector3(x, y - out * 0.4, z), reach);
     } else {
       // дробовик заряжается по одному патрону
       const feed = Math.abs(Math.sin(p * Math.PI * 6)) * reach;
@@ -1757,7 +2321,7 @@ function animateGun(m: Model, pose: Pose): void {
   } else if (w.slot === 'sniper' && w.id !== 'm110' && attackTime < 1.2) {
     const bolt = bump(attackTime, 0.3, 1.2);
     pose.rot.z -= bolt * 0.35;
-    rightArm.position.set(0.01, -0.07 + bolt * 0.08, 0.1 - bolt * 0.14);
+    rightArm.position.set(rightRest.x - bolt * 0.02, rightRest.y + bolt * 0.1, rightRest.z - bolt * 0.12);
   }
 
   if (inspectTime >= 0) {
@@ -1773,6 +2337,26 @@ function animateGun(m: Model, pose: Pose): void {
   }
 }
 
+/** левая рука берётся за кольцо и выдёргивает чеку, затем замах и бросок */
+function animateThrow(m: Model, pose: Pose): void {
+  pose.pos.y -= 0.2 * (1 - clamp01(drawTime / 0.3));
+  pose.pos.x -= 0.04;
+  const pin = m.group.getObjectByName('pin')!;
+  const t = Math.max(0, throwTime);
+  const reach = seg(t, 0, PIN_TIME * 0.5);
+  const pull = seg(t, PIN_TIME * 0.55, PIN_TIME);
+  pin.position.set(-pull * 0.17, -pull * 0.04, pull * 0.05);
+  const ring = new THREE.Vector3(-0.055 - pull * 0.17, 0.065 - pull * 0.04, pull * 0.05);
+  leftArm.position.copy(leftRest).lerp(ring, reach).lerp(leftRest, seg(t, PIN_TIME, PIN_TIME + SWING_TIME));
+  const swing = clamp01((t - PIN_TIME) / SWING_TIME);
+  const back = bump(swing, 0, 0.7);
+  const forward = seg(swing, 0.55, 1);
+  rightArm.position.copy(rightRest);
+  pose.pos.z += back * 0.13 - forward * 0.32;
+  pose.pos.y += back * 0.1 + forward * 0.06;
+  pose.rot.x += back * 0.7 - forward * 0.9;
+}
+
 function animateViewModel(dt: number): void {
   if (!model || dt <= 0) return;
   drawTime += dt;
@@ -1780,10 +2364,14 @@ function animateViewModel(dt: number): void {
   recoil = Math.max(0, recoil - dt * 8);
   if (inspectTime >= 0 && (inspectTime += dt) > ANIM_TIME.inspect) inspectTime = -1;
 
-  // отставание оружия от поворота камеры
+  // пружина: оружие отстаёт от поворота камеры и с лёгким перелётом возвращается
   const smooth = Math.min(1, dt * 10);
-  swayX += (THREE.MathUtils.clamp((yaw - lastYaw) * 0.35, -0.035, 0.035) - swayX) * smooth;
-  swayY += (THREE.MathUtils.clamp((pitch - lastPitch) * 0.35, -0.03, 0.03) - swayY) * smooth;
+  const aimX = THREE.MathUtils.clamp(((yaw - lastYaw) / dt) * 0.011, -0.05, 0.05);
+  const aimY = THREE.MathUtils.clamp(((pitch - lastPitch) / dt) * 0.009, -0.038, 0.038);
+  swayVX += ((aimX - swayX) * 170 - swayVX * 16) * dt;
+  swayVY += ((aimY - swayY) * 170 - swayVY * 16) * dt;
+  swayX += swayVX * dt;
+  swayY += swayVY * dt;
   lastYaw = yaw;
   lastPitch = pitch;
 
@@ -1793,23 +2381,22 @@ function animateViewModel(dt: number): void {
   if (aiming) pose.pos.x = 0.05;
   pose.pos.x += Math.sin(bobPhase) * 0.014 * bobAmount * calm - swayX * calm;
   pose.pos.y += (breathe - Math.abs(Math.cos(bobPhase)) * 0.016 * bobAmount) * calm - swayY * calm;
-  pose.rot.z += Math.sin(bobPhase) * 0.02 * bobAmount * calm;
+  pose.rot.z += Math.sin(bobPhase) * 0.02 * bobAmount * calm + swayX * 1.4 * calm;
+  pose.rot.y -= swayX * 1.6 * calm;
+  pose.rot.x += swayY * 1.4 * calm;
   // в прыжке оружие отстаёт, при приземлении проседает
   jumpLag += (THREE.MathUtils.clamp(-vy * 0.007, -0.035, 0.035) - jumpLag) * smooth;
   landDip = Math.max(0, landDip - dt * 4);
   const dip = Math.sin(landDip * Math.PI);
   pose.pos.y += (jumpLag - dip * 0.045) * calm;
   pose.rot.x += (jumpLag * 1.5 - dip * 0.06) * calm;
-  if (!holdingFlash) rightArm.position.y = player.weapon === 'daggers' ? -0.06 : -0.07;
-
-  if (holdingFlash) {
-    // замах при доставании
-    pose.pos.y -= 0.2 * (1 - clamp01(drawTime / 0.3));
+  if (nade) {
+    animateThrow(model, pose);
   } else if (WEAPONS[player.weapon].melee) {
-    if (player.weapon !== 'daggers') rightArm.position.set(0.01, -0.07, 0.1);
+    if (player.weapon !== 'daggers') rightArm.position.copy(rightRest);
     animateKnife(model, pose);
   } else {
-    rightArm.position.set(0.01, -0.07, 0.1);
+    rightArm.position.copy(rightRest);
     animateGun(model, pose);
   }
   viewModel.position.copy(pose.pos);
@@ -1848,6 +2435,8 @@ renderer.setAnimationLoop(() => {
   if (inMatch) {
     const bob = player.alive && !aiming ? Math.sin(bobPhase * 2) * 0.028 * bobAmount : 0;
     camera.position.copy(player.pos).setY(player.pos.y + (player.alive ? 1.6 : 0.4) + bob);
+    camera.position.x += (Math.random() - 0.5) * shake * 0.12;
+    camera.position.y += (Math.random() - 0.5) * shake * 0.12;
     camera.rotation.set(pitch, yaw, 0);
     fov = aiming ? WEAPONS[player.weapon].zoomFov : 75;
   } else {
@@ -1859,6 +2448,11 @@ renderer.setAnimationLoop(() => {
   if (camera.fov !== fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
   $('scope').hidden = !scoped;
   blindScreen.style.opacity = String(playing ? Math.min(1, blind) : 0);
+  // внутри облака почти ничего не видно
+  const inside = playing ? smokes.reduce((most, s) => Math.max(most,
+    clamp01((GRENADES.smoke.radius - camera.position.distanceTo(s.pos)) / 1.5)
+    * clamp01(s.age / 1.2) * clamp01((SMOKE_TIME - s.age) / 2)), 0) : 0;
+  fogScreen.style.opacity = String(inside * 0.92);
   if (inMatch && !paused) animateViewModel(dt);
 
   renderer.clear();
