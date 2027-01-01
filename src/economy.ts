@@ -1,6 +1,6 @@
 import {
   CHARMS, CRAFT_COST, CROSSHAIR_COLORS, DISMANTLE_YIELD, FRAGMENT_PRICES, GLOVE_NAMES, GRENADES, HUD_BUTTONS, LAYOUT_SCALE,
-  MARKET_RULES, MAX_STICKER_SLOTS, RARITIES, RARITY_COLORS, STATTRAK_KINDS, WEAPONS, emptyStats,
+  MARKET_RULES, MAX_STICKER_SLOTS, RARITIES, RARITY_COLORS, WEAPONS, emptyStats,
 } from './types';
 import type {
   ButtonLayout, CaseDef, CaseResult, CharmId, Crosshair, Currency, GloveModel, GrenadeId, Headgear, HudButtonId, HudLayout,
@@ -446,15 +446,23 @@ export function marketLot(skinId: string): MarketLot {
 export const stockOf = (skinId: string, stattrak = false): number => marketLot(lotKey(skinId, stattrak)).stock;
 /** у ST-версии свой лот: иначе спрос на обычную накручивал бы цену ST */
 const lotKey = (skinId: string, stattrak: boolean): string => (stattrak ? `st:${skinId}` : skinId);
-/** бывает ли у скина StatTrak */
-export const canStatTrak = (s: Skin): boolean => !s.starter && STATTRAK_KINDS.includes(s.kind);
+/** StatTrak бывает только у огнестрела: не у ножей, перчаток, гранат, стикеров и брелков */
+export const canStatTrak = (s: Skin): boolean =>
+  !s.starter && s.kind === 'weapon' && !!s.weapon && !WEAPONS[s.weapon].melee;
 /** миллисекунды до обновления рынка */
 export const marketRefreshIn = (): number => (currentEpoch() + 1) * MARKET_RULES.refreshMs - Date.now();
 
-/**
- * Цена зависит только от спроса, поэтому покупка и продажа в точности обратны друг другу:
- * накрутить цену и выйти в плюс нельзя (комиссия 20% больше шага в 15%).
- */
+/** лот с накопленным случайным отклонением цены от продаж */
+type Lot = MarketLot & { mult?: number };
+/** цена на рынке не ниже 90% и не выше 200% базовой */
+const PRICE_MIN = 0.9;
+const PRICE_MAX = 2;
+/** выкуп считается не больше чем от 110% базы: 0.8 × 1.1 < 0.9, поэтому купить и перепродать в плюс нельзя */
+const SELL_CAP = 1.1;
+/** максимальное изменение цены после одной продажи */
+const SELL_SWING = 0.15;
+
+/** ступени спроса */
 function livePrice(s: Skin, demand: number): number {
   const base = basePriceOf(s);
   const floor = Math.ceil(base * MARKET_RULES.floor);
@@ -468,7 +476,13 @@ function livePrice(s: Skin, demand: number): number {
 
 /** текущая цена на рынке */
 export const priceOf = (s: Skin, stattrak = false): number => s.starter ? 0
-  : Math.round(livePrice(s, marketLot(lotKey(s.id, stattrak)).demand) * (stattrak ? STATTRAK_PRICE : 1));
+  : Math.round(unitPrice(s, marketLot(lotKey(s.id, stattrak))) * (stattrak ? STATTRAK_PRICE : 1));
+
+function unitPrice(s: Skin, lot: Lot): number {
+  const base = basePriceOf(s);
+  const price = Math.round(livePrice(s, lot.demand) * (lot.mult ?? 1));
+  return Math.min(Math.round(base * PRICE_MAX), Math.max(Math.ceil(base * PRICE_MIN), price));
+}
 
 /** отклонение цены от базовой в процентах (стрелки ▲/▼) */
 export const priceDeltaOf = (skinId: string): number => {
@@ -477,11 +491,23 @@ export const priceDeltaOf = (skinId: string): number => {
 };
 
 /** сделка игрока: +1 покупка, −1 продажа */
-function trade(skinId: string, direction: 1 | -1): void {
-  const lot = marketLot(skinId);
-  // глубже пола цена не падает, поэтому и спрос дальше не копим
-  const demand = Math.max(-3, lot.demand + direction);
-  market.lots[skinId] = { stock: Math.max(0, lot.stock - direction), demand };
+function trade(key: string, direction: 1 | -1): void {
+  const lot: Lot = marketLot(key);
+  const next: Lot = {
+    stock: Math.max(0, lot.stock - direction),
+    demand: Math.max(-3, lot.demand + direction),
+    mult: lot.mult ?? 1,
+  };
+  const s = getSkin(key.replace(/^st:/, ''));
+  if (direction === -1 && s) {
+    // мало штук и высокий спрос — чаще дорожает, много штук и низкий спрос — чаще дешевеет
+    const middle = (MARKET_RULES.minStock + MARKET_RULES.maxStock) / 2;
+    const scarcity = (middle - lot.stock) / (MARKET_RULES.maxStock - MARKET_RULES.minStock);
+    const chanceUp = Math.min(0.8, Math.max(0.2, 0.5 + scarcity * 0.4 + lot.demand * 0.05));
+    const change = (Math.random() < chanceUp ? 1 : -1) * Math.random() * SELL_SWING;
+    next.mult = (unitPrice(s, lot) * (1 + change)) / livePrice(s, next.demand);
+  }
+  market.lots[key] = next;
 }
 
 /** показывает остаток и «Распродано» на карточках рынка */
@@ -746,7 +772,16 @@ export function rewardLabel(r: Reward): string {
 
 // ---------- промокоды ----------
 const PROMO_CODES: Record<string, Reward> = {
-  STANDVIBE: { gold: 100, silver: 1000 },
+  SV1GOLDA: { gold: 500 },
+  STANDVIBE: { gold: 250, silver: 1500 },
+  NAMELESS: { skinId: 'awm-treasure' },
+  BUTTERFLY: { skinId: 'butterfly-hyperwing' },
+  DRAGON: { skinId: 'akr-dragonfire' },
+  KARAMBIT: { skinId: 'karambit-gold' },
+  CASE2027: { caseId: 'chameleon', gold: 100 },
+  KNIFEPRO: { skinId: 'm9-bullion' },
+  GLOVES: { skinId: 'gloves-lincoln' },
+  VIBE1000: { gold: 1000 },
   NEWYEAR2027: { gold: 270, charmId: 'snowflake' },
   SILVERRUSH: { silver: 3000 },
   CASEHUNT: { caseId: 'chameleon' },
@@ -755,6 +790,69 @@ const PROMO_CODES: Record<string, Reward> = {
   CRAFTER: { fragments: { Rare: 10, Epic: 10 } },
   ZEROGOLD: { resetGold: true },
 };
+// ----- короткие коды SV2-XXXXXX: награда зашита в сам код, сервер не нужен -----
+// 30 бит = тип (3) + значение (15) + вариант (3) + проверка (9), по 5 бит на символ
+const SV2_ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // без похожих I, O, 0, 1
+const sv2Check = (data: number): number => hash(`sv2c:${data}`) & 0x1ff;
+const sv2Mask = (check: number): number => hash(`sv2m:${check}`) & 0x1fffff;
+
+/** сумма как 13 бит числа и 2 бита множителя (×1, ×10, ×100, ×1000) */
+function packAmount(amount: number): number {
+  for (let exp = 0; exp < 4; exp++) {
+    const m = Math.floor(amount / 10 ** exp);
+    if (m <= 8191) return (exp << 13) | m;
+  }
+  return (3 << 13) | 8191;
+}
+const unpackAmount = (v: number): number => (v & 8191) * 10 ** (v >> 13);
+
+/** код ровно с одной наградой; null, если наград не одна */
+export function makeShareCode(r: Reward): string | null {
+  const found: [number, number][] = [];
+  if (r.gold) found.push([0, packAmount(r.gold)]);
+  if (r.silver) found.push([1, packAmount(r.silver)]);
+  if (r.caseId) found.push([2, CASES.findIndex((c) => c.id === r.caseId)]);
+  if (r.skinId) found.push([3, SKINS.findIndex((s) => s.id === r.skinId)]);
+  if (r.charmId) found.push([4, Object.keys(CHARMS).indexOf(r.charmId)]);
+  RARITIES.forEach((rarity, i) => {
+    const n = r.fragments?.[rarity];
+    if (n) found.push([5, (i << 12) | Math.min(4095, n)]);
+  });
+  if (found.length !== 1 || found[0][1] < 0) return null;
+  const [type, value] = found[0];
+  const data = (type << 18) | (value << 3) | Math.floor(Math.random() * 8);
+  const check = sv2Check(data);
+  const packed = ((data ^ sv2Mask(check)) << 9) | check;
+  let text = '';
+  for (let shift = 25; shift >= 0; shift -= 5) text += SV2_ABC[(packed >>> shift) & 31];
+  return `SV2-${text}`;
+}
+
+function readShortCode(body: string): Reward | null {
+  let packed = 0;
+  for (const ch of body) {
+    const digit = SV2_ABC.indexOf(ch);
+    if (digit < 0) return null;
+    packed = packed * 32 + digit;
+  }
+  const check = packed & 0x1ff;
+  const data = (packed >>> 9) ^ sv2Mask(check);
+  if (sv2Check(data) !== check) return null;
+  const type = data >> 18;
+  const value = (data >> 3) & 0x7fff;
+  if (type === 0) return unpackAmount(value) ? { gold: unpackAmount(value) } : null;
+  if (type === 1) return unpackAmount(value) ? { silver: unpackAmount(value) } : null;
+  if (type === 2) return CASES[value] ? { caseId: CASES[value].id } : null;
+  if (type === 3) return SKINS[value] && !SKINS[value].starter ? { skinId: SKINS[value].id } : null;
+  if (type === 4) {
+    const charmId = (Object.keys(CHARMS) as CharmId[])[value];
+    return charmId ? { charmId } : null;
+  }
+  const rarity = RARITIES[value >> 12];
+  const count = value & 4095;
+  return type === 5 && rarity && count ? { fragments: { [rarity]: count } } : null;
+}
+
 /** свои коды разработчика: ключ — ровно то слово, что ввели, без кодирования */
 const CUSTOM_STORE = 'standvibe-dev-codes';
 export function customPromos(): Record<string, Reward> {
@@ -850,10 +948,16 @@ const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x) => ty
 const numbers = (v: unknown): number[] => (Array.isArray(v) ? v.filter((x) => typeof x === 'number') : []);
 
 function cleanMarket(m: Partial<MarketState> | undefined): MarketState {
-  const lots: MarketState['lots'] = {};
+  const lots: Record<string, Lot> = {};
   if (m?.epoch !== currentEpoch()) return { epoch: currentEpoch(), lots };
   for (const [id, lot] of Object.entries(m.lots ?? {})) {
-    if (getSkin(id.replace(/^st:/, '')) && lot) lots[id] = { stock: num(lot.stock), demand: Math.round(clamp(lot.demand, -3, 200, 0)) };
+    if (getSkin(id.replace(/^st:/, '')) && lot) {
+      lots[id] = {
+        stock: num(lot.stock),
+        demand: Math.round(clamp(lot.demand, -3, 200, 0)),
+        mult: clamp((lot as Lot).mult, 0.01, 100, 1),
+      };
+    }
   }
   return { epoch: m.epoch, lots };
 }
@@ -870,7 +974,7 @@ function cleanItem(i: Item): Item {
       ? Math.floor(i.pattern) : hashPattern(String(i.uid));
   } else delete item.pattern;
   if (!isCharm(item.charm)) delete item.charm;
-  if (i.stattrak === true && STATTRAK_KINDS.includes(skin.kind)) item.kills = num(i.kills);
+  if (i.stattrak === true && canStatTrak(skin)) item.kills = num(i.kills);
   else {
     delete item.stattrak;
     delete item.kills;
@@ -977,7 +1081,7 @@ const newItem = (skinId: string, dropped = false): Item => {
   const item: Item = { uid: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), skinId, stickers: [] };
   const skin = getSkin(skinId);
   if (skin?.hasPattern) item.pattern = Math.floor(Math.random() * 1000);
-  if (dropped && skin && STATTRAK_KINDS.includes(skin.kind) && Math.random() < STATTRAK_DROP_CHANCE) {
+  if (dropped && skin && canStatTrak(skin) && Math.random() < STATTRAK_DROP_CHANCE) {
     item.stattrak = true;
     item.kills = 0;
   }
@@ -1134,12 +1238,22 @@ export class Economy {
     return reward;
   }
 
+  /** что внутри SV2-кода, без активации */
+  previewCode(code: string): Reward | null {
+    return readShortCode(code.replace(/^SV2-?/, ''));
+  }
+
   redeemPromo(input: string): PromoResult {
     const code = input.trim().toUpperCase();
     if (!code) return { status: 'empty' };
     // сначала свои коды; регистр букв не важен
     const own = Object.entries(customPromos()).find(([word]) => word.toUpperCase() === code);
     if (own) return this.redeemReward(`DEV:${code}`, own[1]);
+    const short = /^SV2-?([A-Z2-9]{6})$/.exec(code.replace(/\s+/g, ''));
+    if (short) {
+      const gift = readShortCode(short[1]);
+      return gift ? this.redeemReward(`SV2:${short[1]}`, gift) : { status: 'unknown' };
+    }
     if (!Object.prototype.hasOwnProperty.call(PROMO_CODES, code)) return { status: 'unknown' };
     const reward = PROMO_CODES[code];
     if (!REPEATABLE_CODES.has(code)) return this.redeemReward(code, reward);
@@ -1240,13 +1354,15 @@ export class Economy {
 
   sellValue(skinId: string, stattrak = false): number {
     const s = getSkin(skinId);
-    return s && !s.starter ? Math.max(1, Math.floor(priceOf(s, stattrak) * (1 - MARKET_FEE))) : 0;
+    if (!s || s.starter) return 0;
+    const cap = basePriceOf(s) * (stattrak ? STATTRAK_PRICE : 1) * SELL_CAP;
+    return Math.max(1, Math.floor(Math.min(priceOf(s, stattrak), cap) * (1 - MARKET_FEE)));
   }
 
   /** предмет со StatTrak из меню разработчика */
   grantStatTrak(skinId: string): boolean {
     const s = getSkin(skinId);
-    if (!s || s.starter || !STATTRAK_KINDS.includes(s.kind)) return false;
+    if (!s || !canStatTrak(s)) return false;
     this.data.items.push({ ...newItem(s.id), stattrak: true, kills: 0 });
     this.commit();
     return true;
