@@ -1,5 +1,6 @@
 import {
-  CHARMS, CRAFT_COST, CROSSHAIR_COLORS, DISMANTLE_YIELD, HUD_BUTTONS, LAYOUT_SCALE, RARITIES, WEAPONS,
+  CHARMS, CRAFT_COST, CROSSHAIR_COLORS, DISMANTLE_YIELD, FRAGMENT_PRICES, HUD_BUTTONS, LAYOUT_SCALE, RARITIES,
+  RARITY_COLORS, WEAPONS,
 } from './types';
 import type {
   ButtonLayout, CaseDef, CaseResult, CharmId, Crosshair, Currency, Headgear, HudButtonId, HudLayout,
@@ -89,7 +90,8 @@ const KIND_NAMES: Record<ItemKind, string> = {
   weapon: 'Оружие', knife: 'Нож', gloves: 'Перчатки', agent: 'Агент', sticker: 'Стикер',
 };
 /** точное название, например: M4 "Necromancer" */
-export const skinTitle = (s: Skin): string => `${s.weapon ? WEAPONS[s.weapon].name : KIND_NAMES[s.kind]} "${s.name}"`;
+export const skinTitle = (s: Skin): string =>
+  s.fragment ? `${s.name} ${s.rarity}` : `${s.weapon ? WEAPONS[s.weapon].name : KIND_NAMES[s.kind]} "${s.name}"`;
 
 // ---------- паттерн ----------
 export interface PatternTransform {
@@ -133,10 +135,21 @@ export const CASES: CaseDef[] = [
   box('storm', 'Песчаная буря', '#6d3fb0', '#f9a8d4'),
   { id: 'stickers', name: 'Стикер-пак', group: 'stickers', price: 50, currency: 'gold',
     weights: [0, 0, 70, 22, 6, 2, 0], pool: ['sticker'], colors: ['#db2777', '#fef08a'] },
+  // один фрагмент за открытие; средняя цена выпавшего (≈10.4 Gold) ниже цены кейса
+  { id: 'fragments', name: 'Фрагмент-кейс', group: 'fragments', price: 12, currency: 'gold',
+    weights: [40, 28, 18, 9, 3.5, 1.2, 0.3], pool: [], colors: ['#0e7490', '#a5f3fc'] },
 ];
 
+/** «скин», которым фрагмент показывается в рулетке и в списке содержимого */
+const fragmentSkin = (rarity: Rarity): Skin => ({
+  id: `fragment-${rarity}`, kind: 'sticker', name: 'Фрагмент', rarity, fragment: true,
+  colors: [RARITY_COLORS[rarity], '#ffffff'],
+});
+
 const poolOf = (def: CaseDef, rarity: Rarity): Skin[] =>
-  SKINS.filter((s) => s.rarity === rarity && def.pool.includes(s.kind));
+  def.group === 'fragments'
+    ? [fragmentSkin(rarity)]
+    : SKINS.filter((s) => s.rarity === rarity && def.pool.includes(s.kind));
 
 /** Реальные шансы в процентах по порядку RARITIES */
 export function odds(def: CaseDef): number[] {
@@ -523,7 +536,7 @@ export class Economy {
     return num(this.data.cases[caseId]);
   }
 
-  /** старое имя ownedCount, его пока использует ui.ts */
+  /** старое имя ownedCount */
   freeCount(caseId: string): number {
     return this.ownedCount(caseId);
   }
@@ -554,7 +567,9 @@ export class Economy {
 
     const won = roll(def);
     const item = newItem(won.id);
-    this.data.items.push(item);
+    // фрагмент идёт в счётчик, а не в список предметов
+    if (won.fragment) this.data.fragments[won.rarity] += 1;
+    else this.data.items.push(item);
     const winIndex = 34;
     const strip = Array.from({ length: 40 }, (_, i) => (i === winIndex ? won : roll(def)));
     this.commit();
@@ -613,6 +628,18 @@ export class Economy {
     if (!skin || skin.kind === 'sticker') return false;
     this.removeItem(uid);
     this.data.fragments[skin.rarity] += DISMANTLE_YIELD;
+    this.commit();
+    return true;
+  }
+
+  canBuyFragments(rarity: Rarity, count = 1): boolean {
+    return Number.isInteger(count) && count > 0 && this.data.gold >= FRAGMENT_PRICES[rarity] * count;
+  }
+
+  /** купить фрагменты за Gold */
+  buyFragments(rarity: Rarity, count = 1): boolean {
+    if (!this.canBuyFragments(rarity, count) || !this.spend(FRAGMENT_PRICES[rarity] * count, 'gold')) return false;
+    this.data.fragments[rarity] += count;
     this.commit();
     return true;
   }
