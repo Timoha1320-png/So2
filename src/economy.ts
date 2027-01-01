@@ -1,83 +1,146 @@
-import { CROSSHAIR_COLORS, KNIVES, RARITIES, WEAPONS } from './types';
+import { CROSSHAIR_COLORS, RARITIES, WEAPONS } from './types';
 import type {
-  CaseDef, CaseResult, Crosshair, Currency, Item, KnifeId, LevelInfo, PassReward,
-  PassStatus, Rarity, SaveData, Settings, Skin, WeaponId,
+  CaseDef, CaseResult, Crosshair, Currency, Headgear, Item, ItemKind, KnifeId, LevelInfo,
+  PassReward, PassStatus, Quality, Rarity, SaveData, Settings, Skin, WeaponId,
 } from './types';
 
 const KEY = 'barkhan-save-v1'; // ключ не меняем, чтобы не потерять прогресс
 export const MARKET_FEE = 0.2;
 export const XP_PER_LEVEL = 1000;
-export const XP_KILL = 50;
-export const XP_WIN = 200;
-export const XP_LOSS = 100;
+export const MAX_STICKERS = 4;
 
-/** Цены скинов в Gold */
-export const PRICES: Record<Rarity, number> = {
-  Common: 4, Uncommon: 10, Rare: 25, Epic: 70, Legendary: 200, Arcane: 600,
-};
+// ---------- каталог ----------
+type Row = [string, string, Rarity, string, string];
 
-const skin = (id: string, weapon: WeaponId, name: string, rarity: Rarity, a: string, b: string): Skin =>
-  ({ id, weapon, name, rarity, colors: [a, b] });
+const weapons = (weapon: WeaponId, ...rows: Row[]): Skin[] =>
+  rows.map(([id, name, rarity, a, b]) => ({
+    id: `${weapon}-${id}`, kind: WEAPONS[weapon].melee ? 'knife' : 'weapon',
+    weapon, name, rarity, colors: [a, b],
+  }));
+
+const extras = (kind: ItemKind, ...rows: Row[]): Skin[] =>
+  rows.map(([id, name, rarity, a, b]) => ({ id: `${kind}-${id}`, kind, name, rarity, colors: [a, b] }));
+
+const agent = (id: string, name: string, rarity: Rarity, head: Headgear, a: string, b: string): Skin =>
+  ({ id: `agent-${id}`, kind: 'agent', name, rarity, head, colors: [a, b] });
 
 export const SKINS: Skin[] = [
-  skin('akr-clay', 'akr', 'Глина', 'Common', '#a9714b', '#6e4a33'),
-  skin('m4-dust', 'm4', 'Пыль', 'Common', '#b8a98a', '#7d715c'),
-  skin('deagle-slate', 'deagle', 'Сланец', 'Common', '#6b7280', '#3f4550'),
-  skin('awm-reed', 'awm', 'Камыш', 'Uncommon', '#8a9a5b', '#4f5d34'),
-  skin('akr-wave', 'akr', 'Прибой', 'Uncommon', '#2f7fb5', '#bfe3ef'),
-  skin('butterfly-ash', 'butterfly', 'Пепел', 'Uncommon', '#9ca3af', '#374151'),
-  skin('daggers-rust', 'daggers', 'Ржавчина', 'Uncommon', '#b45309', '#57534e'),
-  skin('m4-tile', 'm4', 'Изразец', 'Rare', '#2fb5a8', '#f3ead8'),
-  skin('deagle-indigo', 'deagle', 'Индиго', 'Rare', '#3730a3', '#a5b4fc'),
-  skin('karambit-jade', 'karambit', 'Нефрит', 'Rare', '#12805c', '#a7f3d0'),
-  skin('m9-frost', 'm9', 'Иней', 'Rare', '#38bdf8', '#f0f9ff'),
-  skin('akr-scorpion', 'akr', 'Скорпион', 'Epic', '#4c1d95', '#f59e0b'),
-  skin('awm-mirage', 'awm', 'Марево', 'Epic', '#7e22ce', '#f9a8d4'),
-  skin('butterfly-orchid', 'butterfly', 'Орхидея', 'Epic', '#a21caf', '#fae8ff'),
-  skin('daggers-venom', 'daggers', 'Яд', 'Epic', '#3f6212', '#a3e635'),
-  skin('m4-sunset', 'm4', 'Закат', 'Legendary', '#db2777', '#fbbf24'),
-  skin('deagle-sultan', 'deagle', 'Султан', 'Legendary', '#d4a017', '#7f1d1d'),
-  skin('karambit-ruby', 'karambit', 'Рубин', 'Legendary', '#be123c', '#fecdd3'),
-  skin('m9-tiger', 'm9', 'Тигр', 'Legendary', '#f97316', '#1c1917'),
-  skin('awm-phoenix', 'awm', 'Жар-птица', 'Arcane', '#dc2626', '#fde047'),
-  skin('akr-djinn', 'akr', 'Джинн', 'Arcane', '#0f172a', '#22d3ee'),
-  skin('butterfly-comet', 'butterfly', 'Комета', 'Arcane', '#111827', '#fb923c'),
+  ...weapons('akr', ['clay', 'Глина', 'Common', '#a9714b', '#6e4a33'], ['wave', 'Прибой', 'Uncommon', '#2f7fb5', '#bfe3ef'],
+    ['scorpion', 'Скорпион', 'Epic', '#4c1d95', '#f59e0b'], ['djinn', 'Джинн', 'Arcane', '#0f172a', '#22d3ee']),
+  ...weapons('akr12', ['moss', 'Мох', 'Common', '#4d5d3a', '#8a9a6b'], ['relic', 'Реликвия', 'Legendary', '#7c5a12', '#fde68a']),
+  ...weapons('m4', ['dust', 'Пыль', 'Common', '#b8a98a', '#7d715c'], ['tile', 'Изразец', 'Rare', '#2fb5a8', '#f3ead8'],
+    ['sunset', 'Закат', 'Legendary', '#db2777', '#fbbf24']),
+  ...weapons('m4a1', ['nebula', 'Туманность', 'Arcane', '#1e1b4b', '#e879f9'], ['steel', 'Сталь', 'Uncommon', '#64748b', '#cbd5e1']),
+  ...weapons('m16', ['skier', 'Лыжник', 'Rare', '#e0f2fe', '#dc2626'], ['crypt', 'Склеп', 'Epic', '#14342b', '#7cff9b']),
+  ...weapons('val', ['glass', 'Витраж', 'Legendary', '#0e7490', '#f0abfc'], ['shade', 'Тень', 'Uncommon', '#27272a', '#71717a']),
+  ...weapons('awm', ['reed', 'Камыш', 'Uncommon', '#8a9a5b', '#4f5d34'], ['mirage', 'Марево', 'Epic', '#7e22ce', '#f9a8d4'],
+    ['phoenix', 'Жар-птица', 'Arcane', '#dc2626', '#fde047'], ['sovereign', 'Государь', 'Nameless', '#ffb020', '#fff3c4']),
+  ...weapons('deagle', ['slate', 'Сланец', 'Common', '#6b7280', '#3f4550'], ['indigo', 'Индиго', 'Rare', '#3730a3', '#a5b4fc'],
+    ['sultan', 'Султан', 'Legendary', '#d4a017', '#7f1d1d']),
+  ...weapons('fiveseven', ['coral', 'Коралл', 'Uncommon', '#f87171', '#fff1f2'], ['circuit', 'Схема', 'Epic', '#064e3b', '#34d399']),
+  ...weapons('usp', ['sand', 'Бархан', 'Common', '#d9b57c', '#8a6a45'], ['frost', 'Изморозь', 'Rare', '#7dd3fc', '#ffffff']),
+  ...weapons('g22', ['asphalt', 'Асфальт', 'Common', '#44403c', '#a8a29e'], ['neon', 'Неон', 'Epic', '#18181b', '#f0f']),
+  ...weapons('tec9', ['brick', 'Кирпич', 'Common', '#9a3412', '#fdba74'], ['hive', 'Улей', 'Rare', '#ca8a04', '#1c1917']),
+  ...weapons('mac10', ['tag', 'Граффити', 'Uncommon', '#2563eb', '#f472b6'], ['toxin', 'Токсин', 'Epic', '#365314', '#bef264']),
+  ...weapons('mallard', ['marsh', 'Болото', 'Common', '#57534e', '#84cc16'], ['drake', 'Селезень', 'Rare', '#065f46', '#fbbf24']),
+  ...weapons('butterfly', ['ash', 'Пепел', 'Uncommon', '#9ca3af', '#374151'], ['orchid', 'Орхидея', 'Epic', '#a21caf', '#fae8ff'],
+    ['comet', 'Комета', 'Arcane', '#111827', '#fb923c'], ['sunlord', 'Солнцеликий', 'Nameless', '#f59e0b', '#fff7d6']),
+  ...weapons('karambit', ['jade', 'Нефрит', 'Rare', '#12805c', '#a7f3d0'], ['ruby', 'Рубин', 'Legendary', '#be123c', '#fecdd3'],
+    ['eclipse', 'Затмение', 'Nameless', '#ff9d00', '#1c1003']),
+  ...weapons('m9', ['frost', 'Иней', 'Rare', '#38bdf8', '#f0f9ff'], ['tiger', 'Тигр', 'Legendary', '#f97316', '#1c1917']),
+  ...weapons('sting', ['wasp', 'Оса', 'Epic', '#eab308', '#18181b']),
+  ...weapons('daggers', ['rust', 'Ржавчина', 'Uncommon', '#b45309', '#57534e'], ['venom', 'Яд', 'Epic', '#3f6212', '#a3e635']),
+  ...weapons('jkommando', ['night', 'Полночь', 'Legendary', '#172554', '#60a5fa']),
+  ...weapons('mantis', ['leaf', 'Богомол', 'Arcane', '#15803d', '#d9f99d']),
+  ...extras('gloves', ['field', 'Полевые', 'Uncommon', '#57533e', '#a8a29e'], ['claws', 'Царапины', 'Rare', '#1f2937', '#ef4444'],
+    ['prism', 'Грани', 'Epic', '#312e81', '#22d3ee'], ['champion', 'Триумф', 'Legendary', '#7f1d1d', '#fbbf24'],
+    ['aurum', 'Золотая пыль', 'Nameless', '#ffb020', '#3b2600']),
+  agent('ranger', 'Инспектор', 'Uncommon', 'helmet', '#5b6b4a', '#2f3528'),
+  agent('polar', 'Полярник', 'Rare', 'balaclava', '#dbe4ee', '#475569'),
+  agent('assault', 'Штурмовик', 'Epic', 'helmet', '#1f2937', '#0ea5e9'),
+  agent('raven', 'Ворон', 'Legendary', 'hood', '#18181b', '#7c3aed'),
+  agent('mirage', 'Призрак пустыни', 'Nameless', 'shemagh', '#c08a3e', '#ffd978'),
+  ...extras('sticker', ['imp', 'Бесёнок', 'Rare', '#dc2626', '#1c1917'], ['wing', 'Крылан', 'Rare', '#6d28d9', '#c4b5fd'],
+    ['santa', 'Злой Мороз', 'Epic', '#b91c1c', '#ffffff'], ['acid', 'Кислота', 'Legendary', '#65a30d', '#d9f99d'],
+    ['ammo', 'Сладкий патрон', 'Arcane', '#ec4899', '#fde047']),
 ];
 
-export const CASES: CaseDef[] = [
-  { id: 'caravan', name: 'Караванный', price: 200, currency: 'silver', weights: [55, 28, 12, 4, 0.8, 0.2], colors: ['#a9714b', '#f3d9a4'] },
-  { id: 'oasis', name: 'Оазис', price: 400, currency: 'silver', weights: [30, 35, 23, 9, 2.5, 0.5], colors: ['#0f8f83', '#a7f3d0'] },
-  { id: 'storm', name: 'Песчаная буря', price: 700, currency: 'silver', weights: [0, 40, 35, 19, 4.8, 1.2], colors: ['#6d3fb0', '#f9a8d4'] },
-  { id: 'sultan', name: 'Султанский', price: 90, currency: 'gold', weights: [0, 0, 55, 32, 10, 3], colors: ['#9f1239', '#ffd257'] },
-];
+/** Агент по умолчанию, в инвентаре не лежит */
+export const DEFAULT_AGENT: Skin = agent('default', 'Новобранец', 'Common', 'shemagh', '#a94f30', '#4a4b38');
 
-export const PASS_REWARDS: PassReward[] = [
-  { level: 1, silver: 300 },
-  { level: 2, gold: 10 },
-  { level: 3, caseId: 'caravan' },
-  { level: 4, silver: 500 },
-  { level: 5, gold: 25 },
-  { level: 6, caseId: 'oasis' },
-  { level: 7, silver: 700 },
-  { level: 8, gold: 35 },
-  { level: 9, caseId: 'oasis' },
-  { level: 10, caseId: 'storm' },
-  { level: 11, silver: 1000 },
-  { level: 12, gold: 50 },
-  { level: 13, caseId: 'storm' },
-  { level: 14, gold: 75 },
-  { level: 15, caseId: 'sultan' },
-];
+// ---------- цены в Gold ----------
+export const PRICES: Record<Rarity, number> = {
+  Common: 5, Uncommon: 12, Rare: 30, Epic: 80, Legendary: 250, Arcane: 800, Nameless: 5000,
+};
+const KIND_PRICE: Record<ItemKind, number> = { weapon: 1, knife: 2.5, gloves: 2, agent: 1.5, sticker: 0.5 };
 
 export const getSkin = (id: string): Skin | undefined => SKINS.find((s) => s.id === id);
+export const priceOf = (s: Skin): number => Math.round(PRICES[s.rarity] * KIND_PRICE[s.kind]);
 
+// ---------- кейсы ----------
+const GOLD_WEIGHTS = [0, 45, 38, 12, 4, 0.95, 0.05];
+const BOX_WEIGHTS = [70, 24, 5, 0.9, 0.1, 0, 0];
+
+const goldCase = (id: string, name: string, pool: ItemKind[], a: string, b: string): CaseDef =>
+  ({ id, name, group: 'case', price: 100, currency: 'gold', weights: GOLD_WEIGHTS, pool, colors: [a, b] });
+const box = (id: string, name: string, a: string, b: string): CaseDef =>
+  ({ id, name, group: 'box', price: 100, currency: 'silver', weights: BOX_WEIGHTS, pool: ['weapon'], colors: [a, b] });
+
+export const CASES: CaseDef[] = [
+  goldCase('division', 'Гарнизон', ['weapon'], '#3f6212', '#d9f99d'),
+  goldCase('valor', 'Доблесть', ['weapon', 'gloves'], '#9f1239', '#ffd257'),
+  goldCase('dynasty', 'Династия', ['weapon', 'knife'], '#6d28d9', '#fde68a'),
+  goldCase('chameleon', 'Хамелеон', ['weapon', 'knife', 'gloves', 'agent'], '#0f766e', '#f0abfc'),
+  box('caravan', 'Караванный', '#a9714b', '#f3d9a4'),
+  box('oasis', 'Оазис', '#0f8f83', '#a7f3d0'),
+  box('storm', 'Песчаная буря', '#6d3fb0', '#f9a8d4'),
+  { id: 'stickers', name: 'Стикер-пак', group: 'stickers', price: 50, currency: 'gold',
+    weights: [0, 0, 70, 22, 6, 2, 0], pool: ['sticker'], colors: ['#db2777', '#fef08a'] },
+];
+
+const poolOf = (def: CaseDef, rarity: Rarity): Skin[] =>
+  SKINS.filter((s) => s.rarity === rarity && def.pool.includes(s.kind));
+
+/** Реальные шансы в процентах по порядку RARITIES */
+export function odds(def: CaseDef): number[] {
+  const w = def.weights.map((x, i) => (poolOf(def, RARITIES[i]).length ? x : 0));
+  const total = w.reduce((a, b) => a + b, 0);
+  return w.map((x) => (x / total) * 100);
+}
+
+function roll(def: CaseDef): Skin {
+  const chances = odds(def);
+  let r = Math.random() * 100;
+  let index = 0;
+  for (let i = 0; i < chances.length; i++) {
+    if (chances[i] <= 0) continue;
+    index = i;
+    r -= chances[i];
+    if (r < 0) break;
+  }
+  const pool = poolOf(def, RARITIES[index]);
+  return pool[Math.floor(Math.random() * pool.length)];
+}
+
+export const PASS_REWARDS: PassReward[] = [
+  { level: 1, silver: 300 }, { level: 2, gold: 10 }, { level: 3, caseId: 'caravan' },
+  { level: 4, silver: 500 }, { level: 5, gold: 25 }, { level: 6, caseId: 'oasis' },
+  { level: 7, silver: 700 }, { level: 8, gold: 35 }, { level: 9, caseId: 'stickers' },
+  { level: 10, caseId: 'storm' }, { level: 11, silver: 1000 }, { level: 12, gold: 50 },
+  { level: 13, caseId: 'division' }, { level: 14, gold: 75 }, { level: 15, caseId: 'dynasty' },
+];
+
+// ---------- сохранение ----------
 const defaultSettings = (): Settings => ({
   sensitivity: 1,
   crosshair: { color: 'green', size: 7, thickness: 2, gap: 4, dot: false },
+  detail: 'medium',
+  resolution: 'medium',
+  volume: 0.7,
 });
 
 const fresh = (): SaveData => ({
-  version: 1, gold: 0, silver: 0, items: [], equipped: {}, knife: 'karambit',
+  version: 1, gold: 0, silver: 0, items: [], equipped: {}, knife: 'karambit', gloves: '', agent: '',
   startClaimed: false, pendingSilver: 0, pendingGold: 0,
   xp: 0, passClaimed: [], freeCases: {}, lastDaily: '', settings: defaultSettings(),
 });
@@ -87,6 +150,9 @@ const num = (v: unknown): number =>
 
 const clamp = (v: unknown, min: number, max: number, fallback: number): number =>
   typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback;
+
+const quality = (v: unknown, fallback: Quality): Quality =>
+  v === 'low' || v === 'medium' || v === 'high' ? v : fallback;
 
 function cleanSettings(s: Partial<Settings> | undefined): Settings {
   const d = defaultSettings();
@@ -100,6 +166,9 @@ function cleanSettings(s: Partial<Settings> | undefined): Settings {
       gap: clamp(c.gap, 0, 15, d.crosshair.gap),
       dot: c.dot === true,
     },
+    detail: quality(s?.detail, d.detail),
+    resolution: quality(s?.resolution, d.resolution),
+    volume: clamp(s?.volume, 0, 1, d.volume),
   };
 }
 
@@ -108,19 +177,27 @@ function load(): SaveData {
     const raw = localStorage.getItem(KEY);
     if (!raw) return fresh();
     const d = JSON.parse(raw) as Partial<SaveData>;
+    const items = Array.isArray(d.items) ? d.items.filter((i) => i && getSkin(i.skinId)) : [];
+    const freeCases = { ...(d.freeCases ?? {}) };
+    if (freeCases.sultan) { // старый премиум-кейс
+      freeCases.division = num(freeCases.division) + num(freeCases.sultan);
+      delete freeCases.sultan;
+    }
     return {
       version: 1,
       gold: num(d.gold),
       silver: num(d.silver),
-      items: Array.isArray(d.items) ? d.items.filter((i) => i && getSkin(i.skinId)) : [],
+      items,
       equipped: d.equipped ?? {},
-      knife: KNIVES.includes(d.knife as KnifeId) ? (d.knife as KnifeId) : 'karambit',
+      knife: d.knife && WEAPONS[d.knife]?.melee ? d.knife : 'karambit',
+      gloves: typeof d.gloves === 'string' ? d.gloves : '',
+      agent: typeof d.agent === 'string' ? d.agent : '',
       startClaimed: d.startClaimed === true,
       pendingSilver: num(d.pendingSilver),
       pendingGold: num(d.pendingGold),
       xp: num(d.xp),
       passClaimed: Array.isArray(d.passClaimed) ? d.passClaimed.filter((n) => typeof n === 'number') : [],
-      freeCases: d.freeCases ?? {},
+      freeCases,
       lastDaily: typeof d.lastDaily === 'string' ? d.lastDaily : '',
       settings: cleanSettings(d.settings),
     };
@@ -134,24 +211,7 @@ const newItem = (skinId: string): Item => ({
   skinId,
 });
 
-const today = (): string => {
-  const d = new Date();
-  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
-};
-
-function roll(def: CaseDef): Skin {
-  const total = def.weights.reduce((a, b) => a + b, 0);
-  let r = Math.random() * total;
-  let index = 0;
-  for (let i = 0; i < def.weights.length; i++) {
-    if (def.weights[i] <= 0) continue;
-    index = i;
-    r -= def.weights[i];
-    if (r < 0) break;
-  }
-  const pool = SKINS.filter((s) => s.rarity === RARITIES[index]);
-  return pool[Math.floor(Math.random() * pool.length)];
-}
+const today = (): string => new Date().toDateString();
 
 export class Economy {
   data: SaveData = load();
@@ -178,6 +238,10 @@ export class Economy {
     if (this.data[currency] < amount) return false;
     this.data[currency] -= amount;
     return true;
+  }
+
+  private find(uid: string): Item | undefined {
+    return this.data.items.find((i) => i.uid === uid);
   }
 
   // ---------- уровень и награды ----------
@@ -212,7 +276,7 @@ export class Economy {
   }
 
   recordMatch(kills: number, won: boolean): void {
-    this.data.xp += num(kills) * XP_KILL + (won ? XP_WIN : XP_LOSS);
+    this.data.xp += num(kills) * 50 + (won ? 200 : 100);
     this.data.pendingSilver += num(kills) * 20 + (won ? 300 : 100);
     this.data.pendingGold += won ? 10 : 0;
     this.commit();
@@ -239,9 +303,7 @@ export class Economy {
     this.data.passClaimed.push(level);
     this.data.silver += reward.silver ?? 0;
     this.data.gold += reward.gold ?? 0;
-    if (reward.caseId) {
-      this.data.freeCases[reward.caseId] = this.freeCount(reward.caseId) + 1;
-    }
+    if (reward.caseId) this.data.freeCases[reward.caseId] = this.freeCount(reward.caseId) + 1;
     this.commit();
     return true;
   }
@@ -256,7 +318,6 @@ export class Economy {
     return !!def && (this.freeCount(caseId) > 0 || this.data[def.currency] >= def.price);
   }
 
-  /** Сначала тратится бесплатный кейс из пропуска */
   openCase(caseId: string): CaseResult | null {
     const def = CASES.find((c) => c.id === caseId);
     if (!def) return null;
@@ -275,7 +336,7 @@ export class Economy {
   // ---------- рынок (только Gold) ----------
   buy(skinId: string): boolean {
     const s = getSkin(skinId);
-    if (!s || !this.spend(PRICES[s.rarity], 'gold')) return false;
+    if (!s || !this.spend(priceOf(s), 'gold')) return false;
     this.data.items.push(newItem(s.id));
     this.commit();
     return true;
@@ -283,49 +344,80 @@ export class Economy {
 
   sellValue(skinId: string): number {
     const s = getSkin(skinId);
-    return s ? Math.floor(PRICES[s.rarity] * (1 - MARKET_FEE)) : 0;
+    return s ? Math.max(1, Math.floor(priceOf(s) * (1 - MARKET_FEE))) : 0;
   }
 
+  /** Наклеенные стикеры уходят вместе с оружием */
   sell(uid: string): boolean {
     const index = this.data.items.findIndex((i) => i.uid === uid);
     if (index < 0) return false;
     const [item] = this.data.items.splice(index, 1);
     this.data.gold += this.sellValue(item.skinId);
-    const s = getSkin(item.skinId);
-    if (s && this.data.equipped[s.weapon] === uid) delete this.data.equipped[s.weapon];
+    const weapon = getSkin(item.skinId)?.weapon;
+    if (weapon && this.data.equipped[weapon] === uid) delete this.data.equipped[weapon];
+    if (this.data.gloves === uid) this.data.gloves = '';
+    if (this.data.agent === uid) this.data.agent = '';
     this.commit();
     return true;
   }
 
   // ---------- экипировка ----------
   equip(uid: string): boolean {
-    const item = this.data.items.find((i) => i.uid === uid);
+    const item = this.find(uid);
     const s = item && getSkin(item.skinId);
-    if (!s) return false;
-    this.data.equipped[s.weapon] = uid;
-    if (WEAPONS[s.weapon].melee) this.data.knife = s.weapon as KnifeId;
+    if (!s || s.kind === 'sticker') return false;
+    if (s.kind === 'gloves') this.data.gloves = uid;
+    else if (s.kind === 'agent') this.data.agent = uid;
+    else if (s.weapon) {
+      this.data.equipped[s.weapon] = uid;
+      if (s.kind === 'knife') this.data.knife = s.weapon as KnifeId;
+    }
+    this.commit();
+    return true;
+  }
+
+  /** Стикер расходуется при наклейке */
+  applySticker(weaponUid: string, stickerUid: string): boolean {
+    const target = this.find(weaponUid);
+    const sticker = this.find(stickerUid);
+    if (!target || !sticker) return false;
+    if (getSkin(target.skinId)?.kind !== 'weapon' || getSkin(sticker.skinId)?.kind !== 'sticker') return false;
+    const list = target.stickers ?? [];
+    if (list.length >= MAX_STICKERS) return false;
+    target.stickers = [...list, sticker.skinId];
+    this.data.items = this.data.items.filter((i) => i.uid !== stickerUid);
     this.commit();
     return true;
   }
 
   isEquipped(uid: string): boolean {
-    return Object.values(this.data.equipped).includes(uid);
+    return this.data.gloves === uid || this.data.agent === uid || Object.values(this.data.equipped).includes(uid);
+  }
+
+  equippedItem(weapon: WeaponId): Item | undefined {
+    const uid = this.data.equipped[weapon];
+    return uid ? this.find(uid) : undefined;
   }
 
   equippedSkin(weapon: WeaponId): Skin | undefined {
-    const uid = this.data.equipped[weapon];
-    const item = this.data.items.find((i) => i.uid === uid);
+    const item = this.equippedItem(weapon);
     return item && getSkin(item.skinId);
   }
 
+  equippedGloves(): Skin | undefined {
+    const item = this.find(this.data.gloves);
+    return item && getSkin(item.skinId);
+  }
+
+  equippedAgent(): Skin {
+    const item = this.find(this.data.agent);
+    return (item && getSkin(item.skinId)) || DEFAULT_AGENT;
+  }
+
   // ---------- настройки ----------
-  /** Без уведомления подписчиков, чтобы ползунки не перерисовывали всё лобби */
-  setSettings(patch: { sensitivity?: number; crosshair?: Partial<Crosshair> }): Settings {
+  setSettings(patch: Partial<Omit<Settings, 'crosshair'>> & { crosshair?: Partial<Crosshair> }): Settings {
     const s = this.data.settings;
-    this.data.settings = cleanSettings({
-      sensitivity: patch.sensitivity ?? s.sensitivity,
-      crosshair: { ...s.crosshair, ...patch.crosshair },
-    });
+    this.data.settings = cleanSettings({ ...s, ...patch, crosshair: { ...s.crosshair, ...patch.crosshair } });
     this.save();
     return this.data.settings;
   }
