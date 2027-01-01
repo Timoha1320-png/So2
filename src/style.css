@@ -235,3 +235,25 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 #rotate { display: none; position: fixed; inset: 0; z-index: 30; place-items: center; background: var(--night); font-size: 20px; }
 @media (orientation: portrait) { #rotate { display: grid; } }
 @media (prefers-reduced-motion: reduce) { #strip { transition-duration: .5s; } }
+
+/* поля ввода: на iOS без этого текст не выделить, а мелкий шрифт зумит страницу */
+:root { color-scheme: dark; }
+input:not([type="range"]):not([type="checkbox"]), select { -webkit-user-select: text; user-select: text; font-size: 16px; }
+#tab-settings h3, .pause-settings h3 { margin-top: 12px; color: var(--yellow); }
+
+/* крестик закупки не должен прятаться под кнопкой меню боя */
+.buy-menu .buy-top { padding-right: 54px; }
+
+/* низкие экраны: iPhone SE и mini в горизонтали */
+@media (orientation: landscape) and (max-height: 390px) {
+  .top { padding-top: calc(4px + var(--sat)); padding-bottom: 2px; }
+  .avatar { width: 36px; height: 36px; }
+  .friends li { padding: 3px 2px; }
+  .friends li i { width: 24px; height: 24px; }
+  #btn-mode { padding: 3px; }
+  #btn-promo { padding: 4px; }
+  #btn-play { padding: 4px; font-size: 24px; }
+  #side-switch button { min-width: 80px; padding: 2px 8px; font-size: 15px; }
+  .set-row { padding: 6px 0; }
+  .buy-item { min-height: 52px; }
+}
