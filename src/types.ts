@@ -20,9 +20,9 @@ export const RARITY_COLORS: Record<Rarity, string> = {
   Legendary: '#ff4fa8', Arcane: '#ff4b42', Nameless: '#ffb020',
 };
 
-export type ItemKind = 'weapon' | 'knife' | 'gloves' | 'agent' | 'sticker';
+export type ItemKind = 'weapon' | 'knife' | 'gloves' | 'agent' | 'sticker' | 'grenade';
 export const KIND_LABELS: Record<ItemKind, string> = {
-  weapon: 'Оружие', knife: 'Ножи', gloves: 'Перчатки', agent: 'Агенты', sticker: 'Стикеры',
+  weapon: 'Оружие', knife: 'Ножи', gloves: 'Перчатки', agent: 'Агенты', sticker: 'Стикеры', grenade: 'Гранаты',
 };
 
 export type Headgear = 'helmet' | 'balaclava' | 'hood' | 'shemagh';
@@ -87,9 +87,9 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
   mp5: gun('mp5', 'MP5', 'smg', true, 25, 0.08, 30, 120, 2.0, 0.022, 0.007, 50, 0, 1400),
   sm1014: gun('sm1014', 'SM1014', 'shotgun', false, 16, 0.35, 7, 32, 2.8, 0.075, 0.04, 30, 0, 2000, 8),
   m40: gun('m40', 'M40', 'sniper', false, 90, 1.1, 5, 30, 2.8, 0.002, 0.045, 150, 25, 1700),
-  butterfly: knife('butterfly', 'Бабочка'),
-  karambit: knife('karambit', 'Керамбит'),
-  m9: knife('m9', 'Штык M9'),
+  butterfly: knife('butterfly', 'Butterfly'),
+  karambit: knife('karambit', 'Karambit'),
+  m9: knife('m9', 'M9 Bayonet'),
   sting: knife('sting', 'Sting'),
   daggers: knife('daggers', 'Dual Daggers'),
   jkommando: knife('jkommando', 'jKommando'),
@@ -168,6 +168,10 @@ export interface Skin {
   mask?: boolean;
   /** не предмет, а фрагмент из фрагмент-кейса */
   fragment?: boolean;
+  /** своё название ножа вместо названия модели (Scorpion, Fang) */
+  baseName?: string;
+  /** стартовый предмет: нельзя продать, разобрать или купить */
+  starter?: boolean;
 }
 
 export interface Item {
@@ -362,7 +366,8 @@ export const KNIFE_ANIMS: Record<KnifeId, KnifeAnim> = {
 export const ANIM_TIME = { draw: 0.6, attack: 0.4, inspect: 3.2 } as const;
 
 // ---------- брелки ----------
-export type CharmId = 'dice' | 'skull' | 'star' | 'snowflake' | 'bullet' | 'heart' | 'crown';
+export type CharmId = 'dice' | 'skull' | 'star' | 'snowflake' | 'bullet' | 'heart' | 'crown'
+  | 'blackspot' | 'ochpochmak' | 'v2';
 export type CharmShape = 'cube' | 'sphere' | 'star' | 'crystal' | 'capsule' | 'heart' | 'crown';
 
 export interface CharmDef {
@@ -383,6 +388,9 @@ export const CHARMS: Record<CharmId, CharmDef> = {
   skull: { id: 'skull', name: 'Черепок', rarity: 'Legendary', shape: 'sphere', colors: ['#e7e5e4', '#1c1917'], price: 250 },
   star: { id: 'star', name: 'Звезда', rarity: 'Arcane', shape: 'star', colors: ['#ff4b42', '#fde047'], price: 700 },
   crown: { id: 'crown', name: 'Корона', rarity: 'Nameless', shape: 'crown', colors: ['#ffb020', '#fff3c4'], price: 2500 },
+  blackspot: { id: 'blackspot', name: 'Black Spot', rarity: 'Nameless', shape: 'sphere', colors: ['#3f3f46', '#84cc16'], price: 5000 },
+  ochpochmak: { id: 'ochpochmak', name: 'Ochpochmak', rarity: 'Nameless', shape: 'crystal', colors: ['#eab308', '#a16207'], price: 5000 },
+  v2: { id: 'v2', name: 'V2', rarity: 'Nameless', shape: 'cube', colors: ['#0f766e', '#5eead4'], price: 5000 },
 };
 
 // ---------- фрагменты ----------
@@ -418,3 +426,18 @@ export const BUY_COLUMNS: { name: string; slot: Slot }[] = [
   { name: 'Тяжёлое', slot: 'shotgun' },
   { name: 'Снайперские', slot: 'sniper' },
 ];
+
+// ---------- килл-фид ----------
+/** headshot: в голову, jump: в прыжке, noscope: без прицела, wallbang: прострелом */
+export type KillFlag = 'headshot' | 'jump' | 'noscope' | 'wallbang';
+export const KILL_FLAG_LABELS: Record<KillFlag, string> = {
+  headshot: 'В голову', jump: 'В прыжке', noscope: 'Без прицела', wallbang: 'Прострелом',
+};
+export interface KillEvent {
+  killer: string;
+  victim: string;
+  killerTeam: Team;
+  victimTeam: Team;
+  weapon: WeaponId;
+  flags: Partial<Record<KillFlag, boolean>>;
+}
