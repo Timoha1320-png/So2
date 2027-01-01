@@ -10,7 +10,7 @@ import {
   ANIM_TIME, ARMS_ORDER, CHARMS, DETAIL_PRESETS, KILLS_PER_LEVEL, KNIFE_ANIMS, MODES, RESOLUTION_PRESETS, SIDES,
   TDM_TARGET, WEAPONS, otherSide,
 } from './types';
-import type { CharmId, GameMode, GunId, KnifeId, PatternStyle, Side, Team, WeaponId } from './types';
+import type { CharmId, GameMode, GunId, KillEvent, KnifeId, PatternStyle, Side, Team, WeaponId } from './types';
 import { initDevMenu } from './dev';
 import { UI } from './ui';
 
@@ -864,7 +864,7 @@ function finish(won: boolean): void {
   ui.showResult(won ? 'Победа' : 'Поражение', `Счёт ${score.ally}:${score.enemy}, ваших убийств: ${player.kills}. Заберите награду в лобби.`);
 }
 
-function damage(attacker: Actor, victim: Actor, amount: number): void {
+function damage(attacker: Actor, victim: Actor, amount: number, flags: KillEvent['flags'] = {}): void {
   if (!playing || !victim.alive || freeze > 0 || roundOver > 0) return;
   victim.hp -= amount;
   if (victim === player) ui.damageFlash();
@@ -875,6 +875,11 @@ function damage(attacker: Actor, victim: Actor, amount: number): void {
   if (victim !== player) (victim as Bot).mesh.visible = false;
   else { releaseAll(); ui.notice('Вы убиты'); }
   attacker.kills++;
+  const nameOf = (a: Actor) => (a === player ? $('nickname').textContent ?? '' : (a as Bot).name);
+  ui.killFeed({
+    killer: nameOf(attacker), victim: nameOf(victim), killerTeam: attacker.team, victimTeam: victim.team,
+    weapon: attacker.weapon, flags,
+  });
   if (victim === player) matchDeaths++;
   if (attacker === player) {
     eco.recordKill(player.weapon);
@@ -995,6 +1000,9 @@ function reload(): void {
   inspectTime = -1;
 }
 
+/** насколько далеко за препятствием пуля ещё достаёт врага, в метрах карты */
+const WALLBANG_DEPTH = 1.2;
+
 function shoot(): void {
   const w = WEAPONS[player.weapon];
   const a = ammo[player.weapon];
@@ -1014,6 +1022,8 @@ function shoot(): void {
   charmSwing.vx += 3;
 
   const spread = w.spread * (aiming ? 0.3 : w.slot === 'sniper' ? 12 : 1);
+  const jump = player.pos.y > map.groundHeight(player.pos, 0.35) + 0.05;
+  const noscope = w.slot === 'sniper' && !aiming;
   camera.updateMatrixWorld();
   raycaster.far = w.range;
   const targets = bots.filter((b) => b.alive && b.team !== player.team).map((b) => b.mesh);
@@ -1022,14 +1032,31 @@ function shoot(): void {
   for (let i = 0; i < w.pellets; i++) {
     const aim = new THREE.Vector2((Math.random() - 0.5) * spread * 2, (Math.random() - 0.5) * spread * 2);
     raycaster.setFromCamera(aim, camera);
-    const hit = raycaster.intersectObjects([map.group, ...targets], true)[0];
+    const hits = raycaster.intersectObjects([map.group, ...targets], true);
+    const botOf = (o: THREE.Object3D | null) => {
+      while (o && !o.userData.bot) o = o.parent;
+      return o?.userData.bot as Bot | undefined;
+    };
+    let hit = hits[0];
+    // прострел: враг не дальше WALLBANG_DEPTH за точкой попадания в препятствие
+    let wallbang = false;
+    if (hit && !w.melee && !botOf(hit.object)) {
+      const behind = hits.find((h) => botOf(h.object));
+      if (behind && behind.distance - hit.distance <= WALLBANG_DEPTH) {
+        hit = behind;
+        wallbang = true;
+      }
+    }
     if (!w.melee) {
       const from = camera.localToWorld(new THREE.Vector3(0.2, -0.15, -0.8));
       tracer(from, hit ? hit.point : raycaster.ray.at(w.range, new THREE.Vector3()));
     }
-    let node: THREE.Object3D | null = hit?.object ?? null;
-    while (node && !node.userData.bot) node = node.parent;
-    if (node) damage(player, node.userData.bot as Bot, w.damage * (hit.object.userData.head ? 2.5 : 1));
+    const bot = botOf(hit?.object ?? null);
+    if (bot) {
+      const headshot = !!hit.object.userData.head;
+      const amount = w.damage * (headshot ? 2.5 : 1) * (wallbang ? 0.5 : 1);
+      damage(player, bot, amount, { headshot, jump, noscope, wallbang });
+    }
   }
   pitch = Math.min(1.45, pitch + w.recoil);
 }
