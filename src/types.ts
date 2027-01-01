@@ -81,7 +81,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
   g22: gun('g22', 'G22', 'pistol', false, 25, 0.13, 20, 100, 1.8, 0.016, 0.01, 55, 60, 250),
   tec9: gun('tec9', 'TEC-9', 'pistol', false, 28, 0.12, 24, 96, 2.1, 0.024, 0.016, 50, 0, 500),
   mac10: gun('mac10', 'MAC10', 'smg', true, 24, 0.07, 30, 120, 2.0, 0.035, 0.009, 45, 0, 1050),
-  mallard: gun('mallard', 'Mallard', 'shotgun', false, 17, 0.9, 7, 28, 3.0, 0.07, 0.05, 30, 0, 1800, 8),
+  mallard: gun('mallard', 'Mallard', 'shotgun', false, 17, 0.9, 2, 28, 3.0, 0.07, 0.05, 30, 0, 1800, 8),
   famas: gun('famas', 'FAMAS', 'rifle', true, 28, 0.08, 25, 90, 2.3, 0.017, 0.01, 85, 52, 2050),
   fnfal: gun('fnfal', 'FN FAL', 'rifle', false, 44, 0.18, 20, 80, 2.5, 0.01, 0.022, 110, 45, 2800),
   mp7: gun('mp7', 'MP7', 'smg', true, 23, 0.07, 30, 120, 2.1, 0.025, 0.007, 50, 0, 1500),
