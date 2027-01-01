@@ -16,13 +16,15 @@ export interface GameMap {
 
 const HALF = 30;
 
-function texture(base: string, draw: (g: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
+/** Рисуем в координатах 128×128, реальный размер зависит от детализации */
+function texture(size: number, base: string, draw: (g: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
   const c = document.createElement('canvas');
-  c.width = c.height = 128;
+  c.width = c.height = size;
   const g = c.getContext('2d')!;
+  g.scale(size / 128, size / 128);
   g.fillStyle = base;
   g.fillRect(0, 0, 128, 128);
-  for (let i = 0; i < 900; i++) {
+  for (let i = 0; i < size * 8; i++) {
     g.fillStyle = Math.random() < 0.5 ? 'rgba(80,50,20,.12)' : 'rgba(255,240,200,.14)';
     g.fillRect(Math.random() * 128, Math.random() * 128, 2, 2);
   }
@@ -33,7 +35,6 @@ function texture(base: string, draw: (g: CanvasRenderingContext2D) => void): THR
   return t;
 }
 
-/** Повторяем текстуру по размеру блока, не копируя её в памяти */
 function boxGeometry(w: number, h: number, d: number, tile: number): THREE.BoxGeometry {
   const geo = new THREE.BoxGeometry(w, h, d);
   const uv = geo.attributes.uv as THREE.BufferAttribute;
@@ -45,13 +46,14 @@ function boxGeometry(w: number, h: number, d: number, tile: number): THREE.BoxGe
   return geo;
 }
 
-export function buildMap(): GameMap {
+export function buildMap(textureSize = 128): GameMap {
   const group = new THREE.Group();
   const colliders: THREE.Box3[] = [];
   const covers: THREE.Vector3[] = [];
+  const flat = (color: number) => new THREE.MeshLambertMaterial({ color });
 
   const brick = new THREE.MeshLambertMaterial({
-    map: texture('#cfa76d', (g) => {
+    map: texture(textureSize, '#cfa76d', (g) => {
       g.strokeStyle = 'rgba(90,60,30,.55)';
       g.lineWidth = 3;
       for (let y = 0; y < 4; y++) {
@@ -61,7 +63,7 @@ export function buildMap(): GameMap {
     }),
   });
   const crate = new THREE.MeshLambertMaterial({
-    map: texture('#9a6b3d', (g) => {
+    map: texture(textureSize, '#9a6b3d', (g) => {
       g.strokeStyle = '#5d3d20';
       g.lineWidth = 10;
       g.strokeRect(5, 5, 118, 118);
@@ -71,7 +73,7 @@ export function buildMap(): GameMap {
       g.stroke();
     }),
   });
-  const sand = texture('#d8bd8a', () => {});
+  const sand = texture(textureSize, '#d8bd8a', () => {});
   sand.repeat.set(16, 16);
 
   const floor = new THREE.Mesh(
@@ -81,26 +83,29 @@ export function buildMap(): GameMap {
   floor.rotation.x = -Math.PI / 2;
   group.add(floor);
 
-  const block = (x: number, z: number, w: number, h: number, d: number, mat: THREE.Material) => {
-    const mesh = new THREE.Mesh(boxGeometry(w, h, d, mat === crate ? Math.max(w, h) : 3), mat);
-    mesh.position.set(x, h / 2, z);
+  const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number) => {
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(x, y, z);
     group.add(mesh);
+    return mesh;
+  };
+  const block = (x: number, z: number, w: number, h: number, d: number, mat: THREE.Material) => {
+    const mesh = add(boxGeometry(w, h, d, mat === crate ? Math.max(w, h) : 3), mat, x, h / 2, z);
     colliders.push(new THREE.Box3().setFromObject(mesh));
   };
 
-  // внешние стены
+  // стены
   block(0, -HALF - 0.5, HALF * 2 + 2, 6, 1, brick);
   block(0, HALF + 0.5, HALF * 2 + 2, 6, 1, brick);
   block(-HALF - 0.5, 0, 1, 6, HALF * 2, brick);
   block(HALF + 0.5, 0, 1, 6, HALF * 2, brick);
-
-  // стены между тремя проходами
   for (const x of [-9, 9]) {
     block(x, -9, 1.5, 4, 10, brick);
     block(x, 12, 1.5, 4, 12, brick);
+    add(boxGeometry(1.7, 0.8, 10, 3), brick, x, 3.8, 1); // арка над проходом
   }
 
-  // укрытия: x, z, размер
+  // ящики: x, z, размер
   const crates: [number, number, number][] = [
     [-23, -18, 2.4], [-15, -20, 1.2], [23, -18, 2.4], [15, -20, 1.2],
     [-15, 12, 2.4], [23, 8, 1.6], [-24, 2, 1.2], [15, -5, 1.6],
@@ -111,25 +116,55 @@ export function buildMap(): GameMap {
     covers.push(new THREE.Vector3(x, 0, z - s / 2 - 0.7), new THREE.Vector3(x, 0, z + s / 2 + 0.7));
   }
 
+  // бочки
+  const barrelGeo = new THREE.CylinderGeometry(0.5, 0.5, 1.2, 12);
+  const red = flat(0x9c3d2a);
+  const teal = flat(0x1f7a70);
+  [[-27, -4], [27, 14], [-12, 22], [12, -23], [-5, -14]].forEach(([x, z], i) => {
+    const mesh = add(barrelGeo, i % 2 ? red : teal, x, 0.6, z);
+    colliders.push(new THREE.Box3().setFromObject(mesh));
+  });
+
+  // пальмы по углам
+  const trunk = new THREE.CylinderGeometry(0.22, 0.34, 6, 8);
+  const leaf = new THREE.ConeGeometry(0.45, 3, 4);
+  const wood = flat(0x7a5a34);
+  const green = flat(0x4f8a3a);
+  for (const x of [-27, 27]) {
+    for (const z of [-27, 27]) {
+      add(trunk, wood, x, 3, z);
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        const blade = add(leaf, green, x + Math.cos(a) * 1.3, 5.9, z + Math.sin(a) * 1.3);
+        blade.rotation.set(Math.sin(a) * 1.8, 0, -Math.cos(a) * 1.8);
+      }
+    }
+  }
+
+  // тканевые навесы
+  const cloth = [flat(0xb9482f), flat(0x2a6f97)];
+  [[-29, 10], [29, -6]].forEach(([x, z], i) => {
+    add(new THREE.BoxGeometry(2.6, 0.12, 5), cloth[i], x, 3.2, z).rotation.z = i ? 0.25 : -0.25;
+  });
+
   const sites: BombSite[] = [
     { id: 'A', center: new THREE.Vector3(-19, 0, -16), radius: 4 },
     { id: 'B', center: new THREE.Vector3(19, 0, -16), radius: 4 },
   ];
   for (const site of sites) {
-    const mark = texture('#b9482f', (g) => {
+    const mark = texture(textureSize, '#b9482f', (g) => {
       g.fillStyle = '#f3ead8';
       g.font = 'bold 90px sans-serif';
       g.textAlign = 'center';
       g.textBaseline = 'middle';
       g.fillText(site.id, 64, 68);
     });
-    const plane = new THREE.Mesh(
+    const plane = add(
       new THREE.PlaneGeometry(site.radius * 1.6, site.radius * 1.6),
       new THREE.MeshBasicMaterial({ map: mark, transparent: true, opacity: 0.7 }),
+      site.center.x, 0.02, site.center.z,
     );
     plane.rotation.x = -Math.PI / 2;
-    plane.position.copy(site.center).setY(0.02);
-    group.add(plane);
   }
 
   group.add(new THREE.HemisphereLight(0xfff1d6, 0x8a6a45, 1.8));
@@ -148,7 +183,6 @@ export function buildMap(): GameMap {
     return boxes.some((box) => ray.intersectBox(box, hit) !== null && hit.distanceTo(a) < len);
   };
 
-  // навигация: сетка точек, связанных там, где можно пройти по прямой
   const nodes: THREE.Vector3[] = [];
   for (const x of [-19, 0, 19]) {
     for (const z of [26, 12, 1, -9, -16, -26]) nodes.push(new THREE.Vector3(x, 0.5, z));
@@ -190,7 +224,6 @@ export function buildMap(): GameMap {
           pos.x = cx + (dx / dist) * radius;
           pos.z = cz + (dz / dist) * radius;
         } else {
-          // центр внутри блока: выталкиваем к ближайшей грани
           const exits = [pos.x - b.min.x, b.max.x - pos.x, pos.z - b.min.z, b.max.z - pos.z];
           const side = exits.indexOf(Math.min(...exits));
           if (side === 0) pos.x = b.min.x - radius;
