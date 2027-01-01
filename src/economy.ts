@@ -1,7 +1,10 @@
-import { CROSSHAIR_COLORS, RARITIES, WEAPONS } from './types';
+import {
+  CHARMS, CRAFT_COST, CROSSHAIR_COLORS, DISMANTLE_YIELD, HUD_BUTTONS, LAYOUT_SCALE, RARITIES, WEAPONS,
+} from './types';
 import type {
-  CaseDef, CaseResult, Crosshair, Currency, Headgear, Item, ItemKind, KnifeId, LevelInfo,
-  PassReward, PassStatus, Quality, Rarity, SaveData, Settings, Skin, WeaponId,
+  ButtonLayout, CaseDef, CaseResult, CharmId, Crosshair, Currency, Headgear, HudButtonId, HudLayout,
+  Item, ItemKind, KnifeId, LevelInfo, PassReward, PassStatus, PromoResult, Quality, Rarity, Reward,
+  SaveData, Settings, Side, Skin, WeaponId,
 } from './types';
 
 const KEY = 'barkhan-save-v1'; // ключ не меняем, чтобы не потерять прогресс
@@ -21,15 +24,17 @@ const weapons = (weapon: WeaponId, ...rows: Row[]): Skin[] =>
 const extras = (kind: ItemKind, ...rows: Row[]): Skin[] =>
   rows.map(([id, name, rarity, a, b]) => ({ id: `${kind}-${id}`, kind, name, rarity, colors: [a, b] }));
 
-const agent = (id: string, name: string, rarity: Rarity, head: Headgear, a: string, b: string): Skin =>
-  ({ id: `agent-${id}`, kind: 'agent', name, rarity, head, colors: [a, b] });
+const agent = (
+  id: string, name: string, side: Side, rarity: Rarity, head: Headgear, a: string, b: string, mask = false,
+): Skin => ({ id: `agent-${id}`, kind: 'agent', name, side, rarity, head, mask, colors: [a, b] });
 
 export const SKINS: Skin[] = [
   ...weapons('akr', ['clay', 'Глина', 'Common', '#a9714b', '#6e4a33'], ['wave', 'Прибой', 'Uncommon', '#2f7fb5', '#bfe3ef'],
     ['scorpion', 'Скорпион', 'Epic', '#4c1d95', '#f59e0b'], ['djinn', 'Джинн', 'Arcane', '#0f172a', '#22d3ee']),
   ...weapons('akr12', ['moss', 'Мох', 'Common', '#4d5d3a', '#8a9a6b'], ['relic', 'Реликвия', 'Legendary', '#7c5a12', '#fde68a']),
   ...weapons('m4', ['dust', 'Пыль', 'Common', '#b8a98a', '#7d715c'], ['tile', 'Изразец', 'Rare', '#2fb5a8', '#f3ead8'],
-    ['sunset', 'Закат', 'Legendary', '#db2777', '#fbbf24']),
+    ['sunset', 'Закат', 'Legendary', '#db2777', '#fbbf24'],
+    ['necromancer', 'Necromancer', 'Arcane', '#12261c', '#5cff9d']),
   ...weapons('m4a1', ['nebula', 'Туманность', 'Arcane', '#1e1b4b', '#e879f9'], ['steel', 'Сталь', 'Uncommon', '#64748b', '#cbd5e1']),
   ...weapons('m16', ['skier', 'Лыжник', 'Rare', '#e0f2fe', '#dc2626'], ['crypt', 'Склеп', 'Epic', '#14342b', '#7cff9b']),
   ...weapons('val', ['glass', 'Витраж', 'Legendary', '#0e7490', '#f0abfc'], ['shade', 'Тень', 'Uncommon', '#27272a', '#71717a']),
@@ -55,18 +60,22 @@ export const SKINS: Skin[] = [
   ...extras('gloves', ['field', 'Полевые', 'Uncommon', '#57533e', '#a8a29e'], ['claws', 'Царапины', 'Rare', '#1f2937', '#ef4444'],
     ['prism', 'Грани', 'Epic', '#312e81', '#22d3ee'], ['champion', 'Триумф', 'Legendary', '#7f1d1d', '#fbbf24'],
     ['aurum', 'Золотая пыль', 'Nameless', '#ffb020', '#3b2600']),
-  agent('ranger', 'Инспектор', 'Uncommon', 'helmet', '#5b6b4a', '#2f3528'),
-  agent('polar', 'Полярник', 'Rare', 'balaclava', '#dbe4ee', '#475569'),
-  agent('assault', 'Штурмовик', 'Epic', 'helmet', '#1f2937', '#0ea5e9'),
-  agent('raven', 'Ворон', 'Legendary', 'hood', '#18181b', '#7c3aed'),
-  agent('mirage', 'Призрак пустыни', 'Nameless', 'shemagh', '#c08a3e', '#ffd978'),
+  agent('ranger', 'Инспектор', 'CT', 'Uncommon', 'helmet', '#5b6b4a', '#2f3528'),
+  agent('polar', 'Полярник', 'CT', 'Rare', 'balaclava', '#dbe4ee', '#475569'),
+  agent('assault', 'Штурмовик', 'CT', 'Epic', 'helmet', '#1f2937', '#0ea5e9', true),
+  agent('raven', 'Ворон', 'T', 'Legendary', 'hood', '#18181b', '#7c3aed'),
+  agent('mirage', 'Призрак пустыни', 'T', 'Nameless', 'shemagh', '#c08a3e', '#ffd978'),
   ...extras('sticker', ['imp', 'Бесёнок', 'Rare', '#dc2626', '#1c1917'], ['wing', 'Крылан', 'Rare', '#6d28d9', '#c4b5fd'],
     ['santa', 'Злой Мороз', 'Epic', '#b91c1c', '#ffffff'], ['acid', 'Кислота', 'Legendary', '#65a30d', '#d9f99d'],
     ['ammo', 'Сладкий патрон', 'Arcane', '#ec4899', '#fde047']),
 ];
 
-/** Агент по умолчанию, в инвентаре не лежит */
-export const DEFAULT_AGENT: Skin = agent('default', 'Новобранец', 'Common', 'shemagh', '#a94f30', '#4a4b38');
+/** Агенты по умолчанию, в инвентаре не лежат. T: оранжевая куртка и арафатка */
+export const DEFAULT_AGENT: Skin = agent('default', 'Новобранец', 'T', 'Common', 'shemagh', '#b4552f', '#4a4b38');
+/** CT: шлем и балаклава */
+export const DEFAULT_AGENT_CT: Skin =
+  agent('default-ct', 'Боец спецназа', 'CT', 'Common', 'helmet', '#26334f', '#6b6a4a', true);
+export const DEFAULT_AGENTS: Record<Side, Skin> = { T: DEFAULT_AGENT, CT: DEFAULT_AGENT_CT };
 
 // ---------- цены в Gold ----------
 export const PRICES: Record<Rarity, number> = {
@@ -75,6 +84,34 @@ export const PRICES: Record<Rarity, number> = {
 const KIND_PRICE: Record<ItemKind, number> = { weapon: 1, knife: 2.5, gloves: 2, agent: 1.5, sticker: 0.5 };
 
 export const getSkin = (id: string): Skin | undefined => SKINS.find((s) => s.id === id);
+
+const KIND_NAMES: Record<ItemKind, string> = {
+  weapon: 'Оружие', knife: 'Нож', gloves: 'Перчатки', agent: 'Агент', sticker: 'Стикер',
+};
+/** точное название, например: M4 "Necromancer" */
+export const skinTitle = (s: Skin): string => `${s.weapon ? WEAPONS[s.weapon].name : KIND_NAMES[s.kind]} "${s.name}"`;
+
+// ---------- паттерн ----------
+export interface PatternTransform {
+  /** смещение узора в долях плитки, 0–1 */
+  offsetX: number;
+  offsetY: number;
+  /** поворот в радианах */
+  rotation: number;
+}
+
+/** Один и тот же номер всегда даёт один и тот же вид: и на 3D-модели, и на иконке */
+export function patternTransform(pattern = 0): PatternTransform {
+  const p = ((Math.floor(pattern) % 1000) + 1000) % 1000;
+  return {
+    offsetX: ((p * 137) % 1000) / 1000,
+    offsetY: ((p * 271) % 1000) / 1000,
+    rotation: (((p * 73) % 1000) / 1000) * Math.PI * 2,
+  };
+}
+export const formatPattern = (pattern = 0): string => String(pattern).padStart(3, '0');
+
+const hasPattern = (s: Skin): boolean => s.kind === 'weapon' || s.kind === 'knife' || s.kind === 'gloves';
 export const priceOf = (s: Skin): number => Math.round(PRICES[s.rarity] * KIND_PRICE[s.kind]);
 
 // ---------- кейсы ----------
@@ -122,6 +159,51 @@ function roll(def: CaseDef): Skin {
   return pool[Math.floor(Math.random() * pool.length)];
 }
 
+/** Всё, что может выпасть из кейса: по редкостям, от редких к частым */
+export function caseContents(caseId: string): { rarity: Rarity; chance: number; skins: Skin[] }[] {
+  const def = CASES.find((c) => c.id === caseId);
+  if (!def) return [];
+  return odds(def)
+    .map((chance, i) => ({ rarity: RARITIES[i], chance, skins: poolOf(def, RARITIES[i]) }))
+    .filter((g) => g.chance > 0)
+    .reverse();
+}
+
+// ---------- награды за уровень ----------
+export function levelReward(level: number): Reward {
+  const bonus: Reward = level % 5 === 0 ? { fragments: { [level % 10 === 0 ? 'Legendary' : 'Epic']: 3 } } : {};
+  if (level % 3 === 2) return { gold: 15 + Math.min(level, 60), ...bonus };
+  if (level % 3 === 0) return { silver: 300 + level * 20, ...bonus };
+  const boxes = ['caravan', 'oasis', 'storm'];
+  return { caseId: boxes[Math.floor(level / 3) % boxes.length], ...bonus };
+}
+
+export function rewardLabel(r: Reward): string {
+  const parts: string[] = [];
+  if (r.gold) parts.push(`${r.gold} Gold`);
+  if (r.silver) parts.push(`${r.silver} Silver`);
+  if (r.caseId) parts.push(CASES.find((c) => c.id === r.caseId)?.name ?? r.caseId);
+  const skin = r.skinId ? getSkin(r.skinId) : undefined;
+  if (skin) parts.push(skinTitle(skin));
+  if (r.charmId) parts.push(`брелок «${CHARMS[r.charmId].name}»`);
+  for (const rarity of RARITIES) {
+    const n = r.fragments?.[rarity];
+    if (n) parts.push(`${n} фрагм. ${rarity}`);
+  }
+  return parts.join(' + ');
+}
+
+// ---------- промокоды ----------
+const PROMO_CODES: Record<string, Reward> = {
+  STANDVIBE: { gold: 100, silver: 1000 },
+  NEWYEAR2027: { gold: 270, charmId: 'snowflake' },
+  SILVERRUSH: { silver: 3000 },
+  CASEHUNT: { caseId: 'chameleon' },
+  NECRO: { skinId: 'm4-necromancer' },
+  LUCKYDICE: { charmId: 'dice', silver: 500 },
+  CRAFTER: { fragments: { Rare: 10, Epic: 10 } },
+};
+
 export const PASS_REWARDS: PassReward[] = [
   { level: 1, silver: 300 }, { level: 2, gold: 10 }, { level: 3, caseId: 'caravan' },
   { level: 4, silver: 500 }, { level: 5, gold: 25 }, { level: 6, caseId: 'oasis' },
@@ -137,12 +219,18 @@ const defaultSettings = (): Settings => ({
   detail: 'medium',
   resolution: 'medium',
   volume: 0.7,
+  layout: {},
 });
 
+const noFragments = (): Record<Rarity, number> =>
+  ({ Common: 0, Uncommon: 0, Rare: 0, Epic: 0, Legendary: 0, Arcane: 0, Nameless: 0 });
+
 const fresh = (): SaveData => ({
-  version: 1, gold: 0, silver: 0, items: [], equipped: {}, knife: 'karambit', gloves: '', agent: '',
+  version: 1, gold: 0, silver: 0, items: [], equipped: {}, knife: 'karambit', gloves: '',
+  side: 'CT', agents: {},
   startClaimed: false, pendingSilver: 0, pendingGold: 0,
-  xp: 0, passClaimed: [], freeCases: {}, lastDaily: '', settings: defaultSettings(),
+  xp: 0, passClaimed: [], cases: {}, lastDaily: '', settings: defaultSettings(),
+  promoUsed: [], levelClaimed: [], charms: {}, fragments: noFragments(), pendingFragments: {},
 });
 
 const num = (v: unknown): number =>
@@ -153,6 +241,42 @@ const clamp = (v: unknown, min: number, max: number, fallback: number): number =
 
 const quality = (v: unknown, fallback: Quality): Quality =>
   v === 'low' || v === 'medium' || v === 'high' ? v : fallback;
+
+function cleanLayout(layout: unknown): HudLayout {
+  const result: HudLayout = {};
+  if (!layout || typeof layout !== 'object') return result;
+  for (const id of Object.keys(HUD_BUTTONS) as HudButtonId[]) {
+    const b = (layout as HudLayout)[id];
+    if (!b) continue;
+    result[id] = {
+      x: clamp(b.x, 0.03, 0.97, 0.5),
+      y: clamp(b.y, 0.05, 0.95, 0.5),
+      scale: clamp(b.scale, LAYOUT_SCALE.min, LAYOUT_SCALE.max, 1),
+    };
+  }
+  return result;
+}
+
+const isSide = (v: unknown): v is Side => v === 'T' || v === 'CT';
+const isCharm = (v: unknown): v is CharmId =>
+  typeof v === 'string' && Object.prototype.hasOwnProperty.call(CHARMS, v);
+
+const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []);
+const numbers = (v: unknown): number[] => (Array.isArray(v) ? v.filter((x) => typeof x === 'number') : []);
+
+/** паттерн для предметов из старых сохранений: постоянный, от uid */
+const hashPattern = (uid: string): number =>
+  [...uid].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) % 1000, 7);
+
+function cleanItem(i: Item): Item {
+  const item: Item = { ...i };
+  if (hasPattern(getSkin(i.skinId)!)) {
+    item.pattern = typeof i.pattern === 'number' && i.pattern >= 0 && i.pattern <= 999
+      ? Math.floor(i.pattern) : hashPattern(String(i.uid));
+  } else delete item.pattern;
+  if (!isCharm(item.charm)) delete item.charm;
+  return item;
+}
 
 function cleanSettings(s: Partial<Settings> | undefined): Settings {
   const d = defaultSettings();
@@ -169,20 +293,42 @@ function cleanSettings(s: Partial<Settings> | undefined): Settings {
     detail: quality(s?.detail, d.detail),
     resolution: quality(s?.resolution, d.resolution),
     volume: clamp(s?.volume, 0, 1, d.volume),
+    layout: cleanLayout(s?.layout),
   };
 }
+
+/** старые поля сохранения, которые переносим в новые */
+type OldSave = Partial<SaveData> & { agent?: string; freeCases?: Record<string, number> };
 
 function load(): SaveData {
   try {
     const raw = localStorage.getItem(KEY);
     if (!raw) return fresh();
-    const d = JSON.parse(raw) as Partial<SaveData>;
-    const items = Array.isArray(d.items) ? d.items.filter((i) => i && getSkin(i.skinId)) : [];
-    const freeCases = { ...(d.freeCases ?? {}) };
-    if (freeCases.sultan) { // старый премиум-кейс
-      freeCases.division = num(freeCases.division) + num(freeCases.sultan);
-      delete freeCases.sultan;
+    const d = JSON.parse(raw) as OldSave;
+    const items = Array.isArray(d.items) ? d.items.filter((i) => i && getSkin(i.skinId)).map(cleanItem) : [];
+
+    const cases: Record<string, number> = {};
+    for (const [key, count] of Object.entries(d.cases ?? d.freeCases ?? {})) {
+      const id = key === 'sultan' ? 'division' : key; // старый премиум-кейс
+      cases[id] = num(cases[id]) + num(count);
     }
+
+    const agents: Partial<Record<Side, string>> = { ...(d.agents ?? {}) };
+    const oldAgent = items.find((i) => i.uid === d.agent);
+    const oldSide = oldAgent && getSkin(oldAgent.skinId)?.side;
+    if (oldAgent && oldSide) agents[oldSide] = oldAgent.uid;
+
+    const charms: Partial<Record<CharmId, number>> = {};
+    for (const [id, count] of Object.entries(d.charms ?? {})) if (isCharm(id)) charms[id] = num(count);
+
+    const fragments = noFragments();
+    const pendingFragments: Partial<Record<Rarity, number>> = {};
+    for (const r of RARITIES) {
+      fragments[r] = num(d.fragments?.[r]);
+      const pending = num(d.pendingFragments?.[r]);
+      if (pending) pendingFragments[r] = pending;
+    }
+
     return {
       version: 1,
       gold: num(d.gold),
@@ -191,25 +337,33 @@ function load(): SaveData {
       equipped: d.equipped ?? {},
       knife: d.knife && WEAPONS[d.knife]?.melee ? d.knife : 'karambit',
       gloves: typeof d.gloves === 'string' ? d.gloves : '',
-      agent: typeof d.agent === 'string' ? d.agent : '',
+      side: isSide(d.side) ? d.side : oldSide ?? 'CT',
+      agents,
       startClaimed: d.startClaimed === true,
       pendingSilver: num(d.pendingSilver),
       pendingGold: num(d.pendingGold),
       xp: num(d.xp),
-      passClaimed: Array.isArray(d.passClaimed) ? d.passClaimed.filter((n) => typeof n === 'number') : [],
-      freeCases,
+      passClaimed: numbers(d.passClaimed),
+      cases,
       lastDaily: typeof d.lastDaily === 'string' ? d.lastDaily : '',
       settings: cleanSettings(d.settings),
+      promoUsed: strings(d.promoUsed),
+      levelClaimed: numbers(d.levelClaimed),
+      charms,
+      fragments,
+      pendingFragments,
     };
   } catch {
     return fresh();
   }
 }
 
-const newItem = (skinId: string): Item => ({
-  uid: Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
-  skinId,
-});
+const newItem = (skinId: string): Item => {
+  const item: Item = { uid: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), skinId };
+  const skin = getSkin(skinId);
+  if (skin && hasPattern(skin)) item.pattern = Math.floor(Math.random() * 1000);
+  return item;
+};
 
 const today = (): string => new Date().toDateString();
 
@@ -279,17 +433,74 @@ export class Economy {
     this.data.xp += num(kills) * 50 + (won ? 200 : 100);
     this.data.pendingSilver += num(kills) * 20 + (won ? 300 : 100);
     this.data.pendingGold += won ? 10 : 0;
+    // фрагменты: 1 за матч и ещё 1 за победу
+    for (let i = 0; i < (won ? 2 : 1); i++) {
+      const r = this.rollFragment();
+      this.data.pendingFragments[r] = (this.data.pendingFragments[r] ?? 0) + 1;
+    }
     this.commit();
   }
 
-  claimMatchRewards(): { silver: number; gold: number } {
-    const reward = { silver: this.data.pendingSilver, gold: this.data.pendingGold };
-    this.data.silver += reward.silver;
-    this.data.gold += reward.gold;
+  private rollFragment(): Rarity {
+    const weights = [40, 28, 18, 9, 3.5, 1.2, 0.3]; // в порядке RARITIES
+    let r = Math.random() * 100;
+    return RARITIES.find((_, i) => (r -= weights[i]) < 0) ?? 'Common';
+  }
+
+  claimMatchRewards(): { silver: number; gold: number; fragments: Partial<Record<Rarity, number>> } {
+    const reward = {
+      silver: this.data.pendingSilver,
+      gold: this.data.pendingGold,
+      fragments: this.data.pendingFragments,
+    };
+    this.grant(reward);
     this.data.pendingSilver = 0;
     this.data.pendingGold = 0;
+    this.data.pendingFragments = {};
     this.commit();
     return reward;
+  }
+
+  /** начисляет награду; сохранение — на вызывающей стороне */
+  private grant(r: Reward): void {
+    this.data.gold += r.gold ?? 0;
+    this.data.silver += r.silver ?? 0;
+    if (r.caseId) this.data.cases[r.caseId] = this.ownedCount(r.caseId) + 1;
+    if (r.skinId && getSkin(r.skinId)) this.data.items.push(newItem(r.skinId));
+    if (r.charmId) this.addCharm(r.charmId);
+    for (const rarity of RARITIES) this.data.fragments[rarity] += r.fragments?.[rarity] ?? 0;
+  }
+
+  /** уровни с незабранной наградой (начиная со 2-го) */
+  pendingLevels(): number[] {
+    const { level } = this.levelInfo();
+    return Array.from({ length: level - 1 }, (_, i) => i + 2)
+      .filter((l) => !this.data.levelClaimed.includes(l));
+  }
+
+  claimLevel(level: number): Reward | null {
+    if (!this.pendingLevels().includes(level)) return null;
+    const reward = levelReward(level);
+    this.data.levelClaimed.push(level);
+    this.grant(reward);
+    this.commit();
+    return reward;
+  }
+
+  redeemPromo(input: string): PromoResult {
+    const code = input.trim().toUpperCase();
+    if (!code) return { status: 'empty' };
+    if (!Object.prototype.hasOwnProperty.call(PROMO_CODES, code)) return { status: 'unknown' };
+    return this.redeemReward(code, PROMO_CODES[code]);
+  }
+
+  /** одноразовая выдача награды; id запоминается, повторно не сработает */
+  redeemReward(id: string, reward: Reward): PromoResult {
+    if (this.data.promoUsed.includes(id)) return { status: 'used' };
+    this.data.promoUsed.push(id);
+    this.grant(reward);
+    this.commit();
+    return { status: 'ok', reward };
   }
 
   passStatus(level: number): PassStatus {
@@ -301,28 +512,45 @@ export class Economy {
     const reward = PASS_REWARDS.find((r) => r.level === level);
     if (!reward || this.passStatus(level) !== 'ready') return false;
     this.data.passClaimed.push(level);
-    this.data.silver += reward.silver ?? 0;
-    this.data.gold += reward.gold ?? 0;
-    if (reward.caseId) this.data.freeCases[reward.caseId] = this.freeCount(reward.caseId) + 1;
+    this.grant(reward);
     this.commit();
     return true;
   }
 
   // ---------- кейсы ----------
+  /** сколько таких кейсов лежит в инвентаре */
+  ownedCount(caseId: string): number {
+    return num(this.data.cases[caseId]);
+  }
+
+  /** старое имя ownedCount, его пока использует ui.ts */
   freeCount(caseId: string): number {
-    return num(this.data.freeCases[caseId]);
+    return this.ownedCount(caseId);
+  }
+
+  canBuyCase(caseId: string): boolean {
+    const def = CASES.find((c) => c.id === caseId);
+    return !!def && this.data[def.currency] >= def.price;
   }
 
   canOpen(caseId: string): boolean {
-    const def = CASES.find((c) => c.id === caseId);
-    return !!def && (this.freeCount(caseId) > 0 || this.data[def.currency] >= def.price);
+    return this.ownedCount(caseId) > 0 || this.canBuyCase(caseId);
   }
 
-  openCase(caseId: string): CaseResult | null {
+  /** купить кейс или стикер-пак в инвентарь */
+  buyCase(caseId: string): boolean {
     const def = CASES.find((c) => c.id === caseId);
-    if (!def) return null;
-    if (this.freeCount(caseId) > 0) this.data.freeCases[caseId] = this.freeCount(caseId) - 1;
-    else if (!this.spend(def.price, def.currency)) return null;
+    if (!def || !this.spend(def.price, def.currency)) return false;
+    this.data.cases[def.id] = this.ownedCount(def.id) + 1;
+    this.commit();
+    return true;
+  }
+
+  /** открыть только кейс из инвентаря (кнопка «Открыть») */
+  openOwnedCase(caseId: string): CaseResult | null {
+    const def = CASES.find((c) => c.id === caseId);
+    if (!def || this.ownedCount(caseId) <= 0) return null;
+    this.data.cases[caseId] = this.ownedCount(caseId) - 1;
 
     const won = roll(def);
     const item = newItem(won.id);
@@ -331,6 +559,12 @@ export class Economy {
     const strip = Array.from({ length: 40 }, (_, i) => (i === winIndex ? won : roll(def)));
     this.commit();
     return { item, skin: won, strip, winIndex };
+  }
+
+  /** открыть, при пустом инвентаре сначала купить */
+  openCase(caseId: string): CaseResult | null {
+    if (this.ownedCount(caseId) <= 0 && !this.buyCase(caseId)) return null;
+    return this.openOwnedCase(caseId);
   }
 
   // ---------- рынок (только Gold) ----------
@@ -347,28 +581,112 @@ export class Economy {
     return s ? Math.max(1, Math.floor(priceOf(s) * (1 - MARKET_FEE))) : 0;
   }
 
-  /** Наклеенные стикеры уходят вместе с оружием */
-  sell(uid: string): boolean {
+  /** Снимает предмет с экипировки и убирает из инвентаря, брелок возвращается в коллекцию */
+  private removeItem(uid: string): Item | undefined {
     const index = this.data.items.findIndex((i) => i.uid === uid);
-    if (index < 0) return false;
+    if (index < 0) return undefined;
     const [item] = this.data.items.splice(index, 1);
-    this.data.gold += this.sellValue(item.skinId);
     const weapon = getSkin(item.skinId)?.weapon;
     if (weapon && this.data.equipped[weapon] === uid) delete this.data.equipped[weapon];
     if (this.data.gloves === uid) this.data.gloves = '';
-    if (this.data.agent === uid) this.data.agent = '';
+    for (const side of ['T', 'CT'] as Side[]) {
+      if (this.data.agents[side] === uid) delete this.data.agents[side];
+    }
+    if (item.charm) this.addCharm(item.charm);
+    return item;
+  }
+
+  /** Наклеенные стикеры уходят вместе с оружием */
+  sell(uid: string): boolean {
+    const item = this.removeItem(uid);
+    if (!item) return false;
+    this.data.gold += this.sellValue(item.skinId);
+    this.commit();
+    return true;
+  }
+
+  // ---------- фрагменты и крафт ----------
+  /** разобрать скин на фрагменты его редкости (стикеры не разбираются) */
+  dismantle(uid: string): boolean {
+    const found = this.find(uid);
+    const skin = found && getSkin(found.skinId);
+    if (!skin || skin.kind === 'sticker') return false;
+    this.removeItem(uid);
+    this.data.fragments[skin.rarity] += DISMANTLE_YIELD;
+    this.commit();
+    return true;
+  }
+
+  canCraft(rarity: Rarity): boolean {
+    return this.data.fragments[rarity] >= CRAFT_COST;
+  }
+
+  /** 10 фрагментов -> случайный скин той же редкости */
+  craft(rarity: Rarity): { item: Item; skin: Skin } | null {
+    const pool = SKINS.filter((s) => s.rarity === rarity && s.kind !== 'sticker');
+    if (!this.canCraft(rarity) || !pool.length) return null;
+    const skin = pool[Math.floor(Math.random() * pool.length)];
+    const item = newItem(skin.id);
+    this.data.fragments[rarity] -= CRAFT_COST;
+    this.data.items.push(item);
+    this.commit();
+    return { item, skin };
+  }
+
+  // ---------- брелки ----------
+  charmCount(id: CharmId): number {
+    return num(this.data.charms[id]);
+  }
+
+  private addCharm(id: CharmId): void {
+    this.data.charms[id] = this.charmCount(id) + 1;
+  }
+
+  buyCharm(id: CharmId): boolean {
+    if (!isCharm(id) || !this.spend(CHARMS[id].price, 'gold')) return false;
+    this.addCharm(id);
+    this.commit();
+    return true;
+  }
+
+  /** повесить брелок на оружие; прежний вернётся в коллекцию */
+  attachCharm(weaponUid: string, id: CharmId): boolean {
+    const target = this.find(weaponUid);
+    if (!target || getSkin(target.skinId)?.kind !== 'weapon' || this.charmCount(id) <= 0) return false;
+    if (target.charm) this.addCharm(target.charm);
+    this.data.charms[id] = this.charmCount(id) - 1;
+    target.charm = id;
+    this.commit();
+    return true;
+  }
+
+  detachCharm(weaponUid: string): boolean {
+    const target = this.find(weaponUid);
+    if (!target?.charm) return false;
+    this.addCharm(target.charm);
+    delete target.charm;
     this.commit();
     return true;
   }
 
   // ---------- экипировка ----------
+  setSide(side: Side): void {
+    if (this.data.side === side) return;
+    this.data.side = side;
+    this.commit();
+  }
+
   equip(uid: string): boolean {
     const item = this.find(uid);
     const s = item && getSkin(item.skinId);
     if (!s || s.kind === 'sticker') return false;
     if (s.kind === 'gloves') this.data.gloves = uid;
-    else if (s.kind === 'agent') this.data.agent = uid;
-    else if (s.weapon) {
+    else if (s.kind === 'agent') {
+      // агент надевается на свою сторону и сразу показывается в лобби
+      const side = s.side ?? this.data.side;
+      this.data.agents[side] = uid;
+      this.data.side = side;
+    } else if (s.weapon) {
       this.data.equipped[s.weapon] = uid;
       if (s.kind === 'knife') this.data.knife = s.weapon as KnifeId;
     }
@@ -391,7 +709,8 @@ export class Economy {
   }
 
   isEquipped(uid: string): boolean {
-    return this.data.gloves === uid || this.data.agent === uid || Object.values(this.data.equipped).includes(uid);
+    return this.data.gloves === uid || Object.values(this.data.agents).includes(uid) ||
+      Object.values(this.data.equipped).includes(uid);
   }
 
   equippedItem(weapon: WeaponId): Item | undefined {
@@ -409,9 +728,9 @@ export class Economy {
     return item && getSkin(item.skinId);
   }
 
-  equippedAgent(): Skin {
-    const item = this.find(this.data.agent);
-    return (item && getSkin(item.skinId)) || DEFAULT_AGENT;
+  equippedAgent(side: Side = this.data.side): Skin {
+    const item = this.find(this.data.agents[side] ?? '');
+    return (item && getSkin(item.skinId)) || DEFAULT_AGENTS[side];
   }
 
   // ---------- настройки ----------
@@ -420,5 +739,14 @@ export class Economy {
     this.data.settings = cleanSettings({ ...s, ...patch, crosshair: { ...s.crosshair, ...patch.crosshair } });
     this.save();
     return this.data.settings;
+  }
+
+  /** сохранить положение и размер одной кнопки боя */
+  setButtonLayout(id: HudButtonId, layout: ButtonLayout): Settings {
+    return this.setSettings({ layout: { ...this.data.settings.layout, [id]: layout } });
+  }
+
+  resetLayout(): Settings {
+    return this.setSettings({ layout: {} });
   }
 }
