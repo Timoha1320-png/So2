@@ -42,6 +42,9 @@ viewSun.position.set(-1, 2, 1);
 viewScene.add(new THREE.HemisphereLight(0xffffff, 0x665544, 2), viewSun);
 const viewModel = new THREE.Group();
 viewScene.add(viewModel);
+// свет вспышки всегда в сцене, меняется только яркость: шейдеры не пересобираются
+const flashLight = new THREE.PointLight(0xffc46b, 0, 1.5);
+viewScene.add(flashLight);
 
 function resize(): void {
   renderer.setSize(window.innerWidth, window.innerHeight, false);
@@ -114,6 +117,11 @@ let primary: WeaponId = 'akr';
 let cooldown = 0;
 let reloading = 0;
 let recoil = 0;
+/** сколько ещё горит вспышка, секунды */
+let flash = 0;
+/** инерция оружия в прыжке и просадка при приземлении */
+let jumpLag = 0;
+let landDip = 0;
 let aiming = false;
 let drawTime = 0;
 let attackTime = 9;
@@ -229,6 +237,10 @@ interface Model {
   spins: THREE.Group[];
   mag: THREE.Group | null;
   charm: THREE.Group | null;
+  /** затвор: у пистолетов весь верх, у остальных рукоятка взвода */
+  slide: THREE.Group | null;
+  /** вспышка у дула, только у огнестрела */
+  flash: THREE.Group | null;
 }
 
 /** length, ствол, магазин: [длина, высота, наклон], приклад, прицел */
@@ -325,6 +337,25 @@ function buildCharm(id: CharmId): THREE.Group {
   return pivot;
 }
 
+/** два скрещённых языка пламени и звезда вокруг дула */
+function buildFlash(size: number): THREE.Group {
+  const g = new THREE.Group();
+  const glow = (color: number) => new THREE.MeshBasicMaterial({
+    color, transparent: true, opacity: 0.9, side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending, depthWrite: false,
+  });
+  add(g, new THREE.CircleGeometry(0.06, 5), glow(0xffa62b));
+  add(g, new THREE.CircleGeometry(0.028, 8), glow(0xfff3c4), 0, 0, -0.002);
+  for (const roll of [0, Math.PI / 2]) {
+    const tongue = add(g, new THREE.ConeGeometry(0.03, 0.16, 6, 1, true), glow(0xffd15c), 0, 0, -0.08, -Math.PI / 2);
+    tongue.rotation.y = roll;
+    tongue.scale.z = 0.35;
+  }
+  g.scale.setScalar(size);
+  g.visible = false;
+  return g;
+}
+
 function buildWeapon(id: WeaponId, stickers: string[] = []): Model {
   const group = new THREE.Group();
   /** всё оружие; у ножей потом переносится в узел вращения */
@@ -333,6 +364,8 @@ function buildWeapon(id: WeaponId, stickers: string[] = []): Model {
   const spins: THREE.Group[] = [];
   let mag: THREE.Group | null = null;
   let charm: THREE.Group | null = null;
+  let slide: THREE.Group | null = null;
+  let muzzle: THREE.Group | null = null;
   const dark = lambert(0x23252b);
   const steel = lambert(0xaab0bc);
   const melee = WEAPONS[id].melee;
@@ -422,6 +455,20 @@ function buildWeapon(id: WeaponId, stickers: string[] = []): Model {
         }
         body.add(mag);
       }
+      slide = new THREE.Group();
+      if (WEAPONS[id].slot === 'pistol') {
+        add(slide, box(0.079, 0.032, len), paint, 0, 0.036, -len / 2 + 0.1);
+        add(slide, box(0.082, 0.016, 0.035), dark, 0, 0.04, 0.07); // насечка
+        add(slide, box(0.012, 0.014, 0.012), dark, 0, 0.058, front + 0.02); // мушка
+      } else {
+        add(body, box(0.004, 0.024, 0.12), dark, -0.039, 0.028, -0.08); // окно затвора
+        add(slide, box(0.022, 0.018, 0.045), steel, -0.047, 0.028, -0.11);
+      }
+      body.add(slide);
+      const tip = id === 'val' ? front - 0.32 : front - barrel;
+      muzzle = buildFlash(id === 'val' || id === 'usp' ? 0.5 : id === 'mallard' || id === 'awm' ? 1.4 : 1);
+      muzzle.position.set(0, 0.02, tip - 0.01);
+      body.add(muzzle);
       if (stock) add(body, box(0.065, 0.085, 0.19), paint, 0, -0.025, 0.19);
       if (scope) add(body, box(0.045, 0.05, 0.2), dark, 0, 0.085, -0.1);
       if (id === 'val') add(body, box(0.065, 0.065, 0.3), dark, 0, 0.02, front - 0.17);
@@ -448,7 +495,7 @@ function buildWeapon(id: WeaponId, stickers: string[] = []): Model {
   }
   if (id !== 'daggers') group.add(body);
   else group.add(...spins);
-  return { group, handles, spins, mag, charm };
+  return { group, handles, spins, mag, charm, slide, flash: muzzle };
 }
 
 function dispose(root: THREE.Object3D): void {
@@ -526,18 +573,55 @@ const hero = new THREE.Group();
 hero.position.set(0, 0, HERO_Z);
 scene.add(hero);
 let heroYaw = -0.25;
-let heroGun: THREE.Group | null = null;
+/** модели в руках и на поясе: освобождаются при пересборке */
+let heroProps: THREE.Group[] = [];
 
+const HERO_GUNS: Record<Side, GunId[]> = {
+  T: ['awm', 'akr', 'akr12', 'val', 'mac10', 'mallard', 'm4', 'm4a1', 'm16', 'deagle', 'tec9', 'g22', 'usp', 'fiveseven'],
+  CT: ['awm', 'm4', 'm4a1', 'm16', 'mac10', 'mallard', 'akr', 'akr12', 'val', 'deagle', 'usp', 'fiveseven', 'g22', 'tec9'],
+};
+
+/** скин на ствол: ствол в руках, нож на поясе; скин только на нож: нож в руках */
 function buildHero(): void {
-  if (heroGun) dispose(heroGun); // материалы самой фигуры общие, их не трогаем
+  heroProps.forEach(dispose); // материалы самой фигуры общие, их не трогаем
   hero.clear();
+  const side = eco.data.side;
   const rig = buildAgent(eco.equippedAgent(), undefined, eco.equippedGloves()?.colors);
-  const guns: GunId[] = ['awm', 'akr', 'm4', 'm4a1', 'akr12', 'm16', 'val', 'mallard', 'mac10', 'deagle'];
-  const id: GunId = guns.find((g) => eco.equippedSkin(g)) ?? (eco.data.side === 'T' ? 'akr' : 'm4');
-  heroGun = buildWeapon(id, eco.equippedItem(id)?.stickers).group;
-  heroGun.rotation.set(-0.18, Math.PI / 2, 0, 'YXZ');
-  heroGun.scale.setScalar(1.15);
-  rig.hand.add(heroGun);
+  const knifeId = eco.data.knife;
+  const knife = buildWeapon(knifeId);
+  const skinned = HERO_GUNS[side].find((g) => eco.equippedSkin(g));
+
+  if (!skinned && eco.equippedSkin(knifeId)) {
+    if (knifeId === 'daggers') {
+      knife.spins.forEach((spin, i) => {
+        spin.position.set((i ? -0.2 : 0.2) - 0.12, -0.02, 0.04);
+        spin.rotation.set(-0.2, Math.PI, 0, 'YXZ');
+        spin.scale.setScalar(1.3);
+        rig.hand.add(spin);
+      });
+      heroProps = [...knife.spins];
+    } else {
+      knife.group.position.set(0.08, -0.03, 0.04);
+      knife.group.rotation.set(-0.5, Math.PI, 0, 'YXZ');
+      knife.group.scale.setScalar(1.4);
+      rig.hand.add(knife.group);
+      heroProps = [knife.group];
+    }
+  } else {
+    const id: GunId = skinned ?? (side === 'T' ? 'akr' : 'm4');
+    const gun = buildWeapon(id, eco.equippedItem(id)?.stickers).group;
+    gun.rotation.set(-0.18, Math.PI / 2, 0, 'YXZ');
+    gun.scale.setScalar(1.15);
+    rig.hand.add(gun);
+    // нож на поясе клинком вниз; у парных кинжалов по одному с каждой стороны
+    const belt = knifeId === 'daggers' ? knife.spins : [knife.group];
+    belt.forEach((part, i) => {
+      part.position.set(i ? -0.29 : 0.29, 0.94, 0.02);
+      part.rotation.set(-Math.PI / 2, 0, 0);
+      rig.group.add(part);
+    });
+    heroProps = [gun, ...belt];
+  }
   hero.add(rig.group);
 }
 buildHero();
@@ -568,6 +652,8 @@ function setWeapon(id: WeaponId): void {
   drawTime = 0;
   attackTime = 9;
   inspectTime = -1;
+  recoil = 0;
+  flash = 0;
   knifeButton.textContent = WEAPONS[id].melee ? 'Оружие' : 'Нож';
   buildViewModel();
 }
@@ -593,6 +679,7 @@ function spawn(a: Actor): void {
   yaw = lastYaw = matchSide === 'T' ? 0 : Math.PI;
   pitch = lastPitch = 0;
   vy = 0;
+  jumpLag = landDip = 0;
   for (const w of Object.values(WEAPONS)) ammo[w.id] = { ammo: w.mag, reserve: w.reserve };
   setWeapon(player.weapon);
 }
@@ -820,6 +907,8 @@ function shoot(): void {
   if (!w.melee) {
     if (a.ammo <= 0) { reload(); return; }
     a.ammo--;
+    flash = 0.05;
+    if (model?.flash) model.flash.rotation.z = Math.random() * Math.PI * 2;
     shotSound(w.id === 'val' || w.id === 'usp' ? 0.4 : 0.9, w.slot === 'pistol' ? 3200 : 2000);
   }
   cooldown = w.interval;
@@ -993,7 +1082,11 @@ function updatePlayer(dt: number): void {
   vy -= 18 * dt;
   player.pos.y += vy * dt;
   const ground = map.groundHeight(player.pos, 0.35);
-  if (player.pos.y <= ground && vy <= 0) { player.pos.y = ground; vy = 0; }
+  if (player.pos.y <= ground && vy <= 0) {
+    if (vy < -3) landDip = Math.min(1, -vy / 7);
+    player.pos.y = ground;
+    vy = 0;
+  }
 
   if (reloading > 0) {
     reloading -= dt;
@@ -1083,7 +1176,7 @@ function animateCharm(dt: number): void {
   const charm = model?.charm;
   if (!charm?.parent) return;
   const s = charmSwing;
-  s.vx += (-70 * s.x - 3 * s.vx + Math.sin(bobPhase * 2) * bobAmount * 14) * dt;
+  s.vx += (-70 * s.x - 3 * s.vx + Math.sin(bobPhase * 2) * bobAmount * 14 + jumpLag * 300 + landDip * 20) * dt;
   s.vz += (-70 * s.z - 3 * s.vz + swayX * 260 + Math.cos(bobPhase) * bobAmount * 10) * dt;
   s.x = THREE.MathUtils.clamp(s.x + s.vx * dt, -1.1, 1.1);
   s.z = THREE.MathUtils.clamp(s.z + s.vz * dt, -1.1, 1.1);
@@ -1162,6 +1255,12 @@ function animateGun(m: Model, pose: Pose): void {
   pose.rot.x += recoil * 0.12 - draw * 0.6;
   pose.pos.y -= draw * 0.22;
   leftArm.position.copy(leftRest);
+  if (m.slide) {
+    const bolt = w.slot === 'sniper' ? bump(attackTime, 0.3, 1.2) * 0.09 : 0;
+    // пустой пистолет остаётся с отведённым затвором
+    const locked = w.slot === 'pistol' && ammo[w.id].ammo === 0 ? 0.045 : 0;
+    m.slide.position.z = Math.max(recoil * 0.05, bolt, locked);
+  }
 
   if (m.mag) m.mag.position.set(0, 0, 0);
   if (reloading > 0) {
@@ -1226,6 +1325,12 @@ function animateViewModel(dt: number): void {
   pose.pos.x += Math.sin(bobPhase) * 0.014 * bobAmount * calm - swayX * calm;
   pose.pos.y += (breathe - Math.abs(Math.cos(bobPhase)) * 0.016 * bobAmount) * calm - swayY * calm;
   pose.rot.z += Math.sin(bobPhase) * 0.02 * bobAmount * calm;
+  // в прыжке оружие отстаёт, при приземлении проседает
+  jumpLag += (THREE.MathUtils.clamp(-vy * 0.007, -0.035, 0.035) - jumpLag) * smooth;
+  landDip = Math.max(0, landDip - dt * 4);
+  const dip = Math.sin(landDip * Math.PI);
+  pose.pos.y += (jumpLag - dip * 0.045) * calm;
+  pose.rot.x += (jumpLag * 1.5 - dip * 0.06) * calm;
   rightArm.position.y = player.weapon === 'daggers' ? -0.06 : -0.07;
 
   if (WEAPONS[player.weapon].melee) {
@@ -1238,6 +1343,16 @@ function animateViewModel(dt: number): void {
   viewModel.position.copy(pose.pos);
   viewModel.rotation.copy(pose.rot);
   animateCharm(dt);
+
+  const lit = flash > 0 && !!model.flash;
+  if (model.flash) model.flash.visible = lit;
+  flashLight.intensity = 0;
+  if (lit) {
+    viewModel.updateMatrixWorld(true);
+    model.flash!.getWorldPosition(flashLight.position);
+    flashLight.intensity = 0.3;
+  }
+  flash -= dt;
 }
 
 const clock = new THREE.Clock();
