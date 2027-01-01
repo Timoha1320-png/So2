@@ -21,9 +21,9 @@ export const RARITY_COLORS: Record<Rarity, string> = {
   Legendary: '#ff4fa8', Arcane: '#ff4b42', Nameless: '#ffb020',
 };
 
-export type ItemKind = 'weapon' | 'knife' | 'gloves' | 'agent' | 'sticker' | 'grenade';
+export type ItemKind = 'weapon' | 'knife' | 'gloves' | 'agent' | 'sticker' | 'grenade' | 'charm';
 export const KIND_LABELS: Record<ItemKind, string> = {
-  weapon: 'Оружие', knife: 'Ножи', gloves: 'Перчатки', agent: 'Агенты', sticker: 'Стикеры', grenade: 'Гранаты',
+  weapon: 'Оружие', knife: 'Ножи', gloves: 'Перчатки', agent: 'Агенты', sticker: 'Стикеры', grenade: 'Гранаты', charm: 'Брелки',
 };
 
 export type Headgear = 'helmet' | 'balaclava' | 'hood' | 'shemagh';
@@ -162,6 +162,8 @@ export interface Skin {
   style?: PatternStyle;
   /** паттерн 000–999 есть только у таких скинов */
   hasPattern?: boolean;
+  /** только для скинов гранат: на какую гранату надевается */
+  grenade?: GrenadeId;
   /** только для перчаток */
   glove?: GloveModel;
   /** это не скин, а кейс, выпавший из другого кейса */
@@ -320,6 +322,10 @@ export interface SaveData {
   gloves: string;
   /** выбранная сторона (персонаж в лобби и в матче) */
   side: Side;
+  /** граната -> uid скина */
+  equippedGrenades: Partial<Record<GrenadeId, string>>;
+  /** живой рынок: остатки и спрос за текущее окно обновления */
+  market: MarketState;
   /** сторона -> uid агента */
   agents: Partial<Record<Side, string>>;
   startClaimed: boolean;
@@ -450,6 +456,102 @@ export const BUY_COLUMNS: { name: string; slot: Slot }[] = [
   { name: 'Тяжёлое', slot: 'shotgun' },
   { name: 'Снайперские', slot: 'sniper' },
 ];
+
+// ---------- гранаты ----------
+export type GrenadeId = 'he' | 'flash' | 'smoke';
+export interface GrenadeDef {
+  id: GrenadeId;
+  name: string;
+  /** цена в раунде */
+  buyPrice: number;
+  /** секунды до срабатывания */
+  fuse: number;
+  /** радиус действия */
+  radius: number;
+  /** HE: урон в центре взрыва */
+  damage: number;
+  /** Flash: оглушение, Smoke: время жизни дыма (секунды) */
+  duration: number;
+  color: string;
+}
+export const GRENADES: Record<GrenadeId, GrenadeDef> = {
+  he: { id: 'he', name: 'HE', buyPrice: 300, fuse: 1.6, radius: 8, damage: 98, duration: 0, color: '#f97316' },
+  flash: { id: 'flash', name: 'Flash', buyPrice: 200, fuse: 1.6, radius: 18, damage: 0, duration: 3, color: '#facc15' },
+  smoke: { id: 'smoke', name: 'Smoke', buyPrice: 300, fuse: 1.8, radius: 5, damage: 0, duration: 15, color: '#94a3b8' },
+};
+/** ячейки гранат в меню закупки */
+export const BUY_GRENADES: GrenadeId[] = ['he', 'flash', 'smoke'];
+
+// ---------- живой рынок ----------
+export const MARKET_RULES = {
+  /** как часто обновляется рынок */
+  refreshMs: 30 * 60 * 1000,
+  minStock: 2,
+  maxStock: 30,
+  /** одна сделка меняет цену на 5–15% */
+  minStep: 0.05,
+  maxStep: 0.15,
+  /** ниже этой доли базовой цены лот не дешевеет: иначе перепродажа после обновления даёт бесконечный Gold */
+  floor: 0.85,
+} as const;
+export interface MarketLot {
+  stock: number;
+  /** чистый спрос: +1 за покупку, −1 за продажу */
+  demand: number;
+}
+export interface MarketState {
+  /** номер окна обновления */
+  epoch: number;
+  /** только лоты, с которыми были сделки */
+  lots: Record<string, MarketLot>;
+}
+
+// ---------- формы значков ----------
+/** SVG в поле 100×40; {a} и {b} заменяются цветами скина (рисует dev.ts) */
+const badge = (inner: string): string =>
+  `<circle cx="50" cy="20" r="18" fill="{a}" stroke="#fff" stroke-width="2"/>${inner}`;
+const skullArt = (extra = ''): string => badge(
+  `<path d="M40 19a10 10 0 0 1 20 0q0 5-4 7v5H44v-5q-4-2-4-7Z" fill="{b}"/>` +
+  `<circle cx="46" cy="19" r="3" fill="{a}"/><circle cx="54" cy="19" r="3" fill="{a}"/>${extra}`);
+const nade = (body: string): string =>
+  `<path d="M46 3h9v6h-9ZM55 4l9 3-2 14-4-1 2-11-5-2Z" fill="{b}"/>${body}`;
+const heArt = nade('<ellipse cx="50" cy="24" rx="14" ry="15" fill="{a}" stroke="{b}" stroke-width="2"/>' +
+  '<path d="M37 19h26M36 27h28M50 10v28" stroke="{b}" stroke-width="1.5" opacity=".8"/>');
+const flashArt = nade('<rect x="41" y="9" width="18" height="30" rx="4" fill="{a}" stroke="{b}" stroke-width="2"/>' +
+  '<path d="M52 14l-7 11h5l-2 10 8-13h-5Z" fill="{b}"/>');
+const smokeArt = nade('<rect x="39" y="9" width="22" height="30" rx="3" fill="{a}" stroke="{b}" stroke-width="2"/>' +
+  '<path d="M39 15h22M39 33h22" stroke="{b}" stroke-width="3"/>' +
+  '<circle cx="47" cy="25" r="4" fill="{b}" opacity=".7"/><circle cx="53" cy="22" r="5" fill="{b}" opacity=".5"/>');
+
+export const STICKER_ART: Record<string, string> = {
+  'sticker-goldskull': skullArt(),
+  'sticker-metalrat': badge('<circle cx="40" cy="12" r="6" fill="{b}"/><circle cx="60" cy="12" r="6" fill="{b}"/>' +
+    '<path d="M38 16h24L50 34Z" fill="{b}"/><circle cx="45" cy="20" r="2" fill="{a}"/><circle cx="55" cy="20" r="2" fill="{a}"/>'),
+  'sticker-z9mask': badge('<path d="M37 10h26v12L50 35 37 22Z" fill="{b}"/><path d="M40 16h8v4h-8ZM52 16h8v4h-8Z" fill="{a}"/>' +
+    '<path d="M44 25h12l-12 6h12" fill="none" stroke="{a}" stroke-width="2"/>'),
+  'sticker-snowqueen': badge('<path d="M37 27l-1-16 8 8 6-13 6 13 8-8-1 16Z" fill="{b}"/><path d="M38 31h24" stroke="{b}" stroke-width="3"/>'),
+  'sticker-punisher': skullArt('<path d="M46 26v5M50 26v5M54 26v5" stroke="{a}" stroke-width="2"/>'),
+  'sticker-devilish': badge('<path d="M37 7l8 9h10l8-9-2 17-11 11-11-11Z" fill="{b}"/><path d="M43 21l6 3M57 21l-6 3" stroke="{a}" stroke-width="3"/>'),
+  'sticker-neoncolor': badge('<path d="M38 28L50 8l12 20Z" fill="none" stroke="{b}" stroke-width="3"/><circle cx="50" cy="23" r="4" fill="#fff"/>'),
+  'sticker-radiateheat': badge('<circle cx="50" cy="20" r="6" fill="{b}"/>' +
+    '<path d="M50 5v6M50 29v6M35 20h6M59 20h6M40 10l4 4M56 26l4 4M60 10l-4 4M44 26l-4 4" stroke="{b}" stroke-width="3"/>'),
+  'sticker-infernalskull': skullArt('<path d="M38 12q4-2 3-9 6 3 5 8 4-3 4-9 7 5 5 10 4-1 5-6 5 7 2 12" fill="none" stroke="{b}" stroke-width="2"/>'),
+  'sticker-hurryghost': badge('<path d="M39 34V18a11 11 0 0 1 22 0v16l-5-4-6 4-6-4Z" fill="{b}"/><circle cx="46" cy="18" r="2.5" fill="{a}"/>' +
+    '<circle cx="54" cy="18" r="2.5" fill="{a}"/><path d="M24 16h10M22 22h10M26 28h8" stroke="{b}" stroke-width="2"/>'),
+  'sticker-batrider': badge('<path d="M34 14l10 4 2-7 4 6 4-6 2 7 10-4-4 14-6-4-6 8-6-8-6 4Z" fill="{b}"/>'),
+  'sticker-madsanta': badge('<path d="M37 18q10-18 26-6l-2 8Z" fill="{b}"/><circle cx="63" cy="12" r="3.5" fill="#fff"/>' +
+    '<path d="M37 18h26v4H37ZM40 27q10 14 20 0Z" fill="#fff"/><path d="M42 23l6 2M58 23l-6 2" stroke="#111" stroke-width="2"/>'),
+  'grenade-solar': flashArt,
+  'grenade-neonpulse': flashArt,
+  'grenade-prism': flashArt,
+  'grenade-frostbite': flashArt,
+  'grenade-dragonfire': heArt,
+  'grenade-aureate': heArt,
+  'grenade-magma': heArt,
+  'grenade-cybermist': smokeArt,
+  'grenade-toxiccloud': smokeArt,
+  'grenade-sakurahaze': smokeArt,
+};
 
 // ---------- килл-фид ----------
 /** headshot: в голову, jump: в прыжке, noscope: без прицела, wallbang: прострелом */
