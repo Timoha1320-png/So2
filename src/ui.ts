@@ -1,9 +1,16 @@
-import { CASES, DEFAULT_AGENT, MAX_STICKERS, PASS_REWARDS, SKINS, getSkin, odds, priceOf } from './economy';
+import {
+  CASES, MAX_STICKERS, PASS_REWARDS, SKINS, caseContents, formatPattern, getSkin, levelReward, odds,
+  patternTransform, priceOf, rewardLabel, skinTitle,
+} from './economy';
 import type { Economy } from './economy';
-import { CROSSHAIR_COLORS, KIND_LABELS, MODES, RARITIES, RARITY_COLORS, WEAPONS } from './types';
+import { redeemCode } from './dev';
+import {
+  BUY_COLUMNS, CHARMS, CRAFT_COST, CROSSHAIR_COLORS, DISMANTLE_YIELD, HUD_BUTTONS, KIND_LABELS,
+  LAYOUT_SCALE, MODES, RARITIES, RARITY_COLORS, SIDES, WEAPONS,
+} from './types';
 import type {
-  CaseDef, CaseResult, Crosshair, CrosshairColor, GameMode, Item, ItemKind, ModeDef,
-  PassReward, Quality, Skin, WeaponId,
+  ButtonLayout, CaseDef, CaseResult, CharmId, CharmShape, Crosshair, CrosshairColor, GameMode,
+  HudButtonId, HudLayout, Item, ModeDef, PassReward, Quality, Rarity, Side, Skin, WeaponId,
 } from './types';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -16,6 +23,16 @@ export interface HudState {
   scoreA: number;
   scoreB: number;
   time: number;
+}
+
+/** участник матча для меню паузы и закупки */
+export interface RosterEntry {
+  name: string;
+  side: Side;
+  you: boolean;
+  alive: boolean;
+  kills: number;
+  weapon: WeaponId;
 }
 
 // ---------- иконки ----------
@@ -47,17 +64,49 @@ const SHAPES: Record<WeaponId, [string, string, string]> = {
 const svg = (body: string, cls = 'wicon', viewBox = '0 0 100 40', w = 96, h = 38): string =>
   `<svg class="${cls}" viewBox="${viewBox}" width="${w}" height="${h}" aria-hidden="true">${body}</svg>`;
 
-export function weaponIcon(weapon: WeaponId, colors: [string, string] = ['#8a8f9c', '#c3c8d4']): string {
+let patternSeq = 0;
+
+/** pattern — тот же номер 0–999, что и на 3D-модели */
+export function weaponIcon(
+  weapon: WeaponId, colors: [string, string] = ['#8a8f9c', '#c3c8d4'], pattern?: number,
+): string {
   const [body, accent, dark] = SHAPES[weapon];
+  let defs = '';
+  let fill = colors[0];
+  if (pattern !== undefined) {
+    const t = patternTransform(pattern);
+    const id = `pat${++patternSeq}`;
+    defs = `<defs><pattern id="${id}" width="16" height="16" patternUnits="userSpaceOnUse" ` +
+      `patternTransform="translate(${(t.offsetX * 16).toFixed(2)} ${(t.offsetY * 16).toFixed(2)}) rotate(${((t.rotation * 180) / Math.PI).toFixed(1)})">` +
+      `<rect width="16" height="16" fill="${colors[0]}"/><rect width="5" height="16" fill="${colors[1]}"/></pattern></defs>`;
+    fill = `url(#${id})`;
+  }
   return svg(
+    defs +
     `<path d="${dark}" fill="#1c1b26" stroke="#8d86a8" stroke-width=".6" fill-rule="evenodd"/>` +
-    `<path d="${body}" fill="${colors[0]}" stroke="#0008" stroke-width=".8"/><path d="${accent}" fill="${colors[1]}"/>`,
+    `<path d="${body}" fill="${fill}" stroke="#0008" stroke-width=".8"/><path d="${accent}" fill="${colors[1]}"/>`,
   );
 }
 
-function itemArt(s: Skin): string {
+const CHARM_PATHS: Record<CharmShape, string> = {
+  cube: 'M5 8h11v11H5ZM5 8l3-3h11l-3 3ZM16 8l3-3v11l-3 3Z',
+  sphere: 'M12 4a8 8 0 1 0 .1 0Z',
+  star: 'M12 2l3 6.5 7 .8-5.2 4.8 1.4 7L12 17.600 5.8 21.100l1.4-7L2 9.300l7-.8Z',
+  crystal: 'M12 2l6 8-6 12-6-12Z',
+  capsule: 'M9 9q0-6 3-7 3 1 3 7v12H9Z',
+  heart: 'M12 21C-4 10 6-1 12 7c6-8 16 3 0 14Z',
+  crown: 'M3 7l5 5 4-8 4 8 5-5-2 13H5Z',
+};
+
+export function charmIcon(id: CharmId, size = 28): string {
+  const c = CHARMS[id];
+  return svg(`<path d="${CHARM_PATHS[c.shape]}" fill="${c.colors[0]}" stroke="${c.colors[1]}" stroke-width="1.5"/>`,
+    'charm-icon', '0 0 24 24', size, size);
+}
+
+function itemArt(s: Skin, pattern?: number): string {
   const [a, b] = s.colors;
-  if (s.weapon) return weaponIcon(s.weapon, s.colors);
+  if (s.weapon) return weaponIcon(s.weapon, s.colors, pattern);
   if (s.kind === 'gloves') {
     return svg(`<path d="M30 38V20L24 12l4-3 8 7V5h5v11h2V3h5v13h2V5h5v12h2V9h5v19l-6 10Z" fill="${a}" stroke="${b}"/><path d="M34 24h22M34 29h20" stroke="${b}" stroke-width="2"/>`);
   }
@@ -93,14 +142,16 @@ function modeArt(m: ModeDef): string {
     `<path d="M0 100V62H30V46H62V70H150V52H180V64H220V100Z" fill="${b}" opacity=".45"/>${figures}</svg>`;
 }
 
-const KIND_ONE: Record<ItemKind, string> = { weapon: 'Оружие', knife: 'Нож', gloves: 'Перчатки', agent: 'Агент', sticker: 'Стикер' };
-const title = (s: Skin): string => `${s.weapon ? WEAPONS[s.weapon].name : KIND_ONE[s.kind]} | ${s.name}`;
+const card = (s: Skin, extra: string, pattern?: number): string =>
+  `<div class="card" data-rarity="${s.rarity}" style="--r:${RARITY_COLORS[s.rarity]}"><b>${skinTitle(s)}</b>` +
+  `<small>${s.rarity}${pattern === undefined ? '' : ` · паттерн ${formatPattern(pattern)}`}</small>${itemArt(s, pattern)}${extra}</div>`;
 
-const card = (s: Skin, extra: string): string =>
-  `<div class="card" data-rarity="${s.rarity}" style="--r:${RARITY_COLORS[s.rarity]}"><b>${title(s)}</b><small>${s.rarity}</small>${itemArt(s)}${extra}</div>`;
+const passText = (r: PassReward): string =>
+  r.caseId ? `${CASES.find((c) => c.id === r.caseId)!.name} (в инвентарь)` : r.gold ? `${r.gold} Gold` : `${r.silver} Silver`;
 
-const rewardText = (r: PassReward): string =>
-  r.caseId ? `${CASES.find((c) => c.id === r.caseId)!.name} (бесплатно)` : r.gold ? `${r.gold} Gold` : `${r.silver} Silver`;
+const currencyName = (c: CaseDef): string => (c.currency === 'gold' ? 'Gold' : 'Silver');
+
+const ARMOR_ICON = 'M8 3h3a1 2 0 0 0 2 0h3l4 4-2 3v11H6V10L4 7Z';
 
 function drawCrosshair(el: HTMLElement, c: Crosshair): void {
   const color = CROSSHAIR_COLORS[c.color];
@@ -115,6 +166,14 @@ function drawCrosshair(el: HTMLElement, c: Crosshair): void {
 
 type SettingsTab = 'game' | 'video' | 'controls' | 'sound';
 
+/** положения по умолчанию для кнопок, которых ещё нет на экране (доли экрана) */
+const FALLBACK_SPOTS: Record<HudButtonId, [number, number]> = {
+  'joy-zone': [0.13, 0.76], 'btn-fire': [0.9, 0.7], 'btn-fire-left': [0.06, 0.34], 'btn-aim': [0.93, 0.46],
+  'btn-jump': [0.79, 0.86], 'btn-reload': [0.79, 0.64], 'btn-knife': [0.36, 0.88], 'btn-inspect': [0.64, 0.88],
+  'btn-use': [0.68, 0.72], 'btn-buy': [0.42, 0.65],
+};
+const LAYOUT_PROPS = ['left', 'top', 'right', 'bottom', 'transform'] as const;
+
 function modal(id: string): HTMLDivElement {
   const el = document.createElement('div');
   el.id = id;
@@ -125,20 +184,43 @@ function modal(id: string): HTMLDivElement {
 }
 
 export class UI {
+  /** открыто меню паузы или редактор кнопок: main.ts на это время замораживает игру */
+  paused = false;
+  /** main.ts подставляет сюда список участников матча */
+  roster: () => RosterEntry[] = () => [];
+
   private noticeTimer = 0;
   private spinning = false;
   private mode: GameMode = 'tdm';
   private settingsTab: SettingsTab = 'game';
   private sticker = '';
+  private caseView = '';
+  private charmTarget = '';
+  /** uid предмета, разбор которого ждёт подтверждения */
+  private dismantleArmed = '';
   private passModal = modal('pass-modal');
   private modeScreen = modal('mode-screen');
   private picker = modal('sticker-modal');
+  private sideScreen = modal('side-screen');
+  private promoModal = modal('promo-modal');
+  private levelModal = modal('level-modal');
+  private caseModal = modal('case-modal');
+  private charmModal = modal('charm-modal');
+  private revealModal = modal('reveal-modal');
+  private pauseButton = document.createElement('button');
+  private pauseMenu = document.createElement('aside');
+  private editor = document.createElement('div');
+  private draft: HudLayout = {};
+  private selected: HudButtonId = 'btn-fire';
+  private originalStyles = new Map<HTMLElement, string>();
 
   constructor(
     private eco: Economy,
-    private onStart: (mode: GameMode) => void,
+    private onStart: (mode: GameMode, side: Side) => void,
     private onSettings: () => void = () => {},
   ) {
+    this.buildLobbyExtras();
+    this.buildMatchExtras();
     this.bindTabs();
     this.bindActions();
     this.bindModals();
@@ -147,6 +229,42 @@ export class UI {
     this.renderSettings();
     eco.onChange(() => this.render());
     this.render();
+  }
+
+  /** кнопки лобби, которых нет в разметке */
+  private buildLobbyExtras(): void {
+    $('hero-zone').insertAdjacentHTML('beforeend',
+      `<div id="side-switch">` + (['CT', 'T'] as Side[])
+        .map((id) => `<button data-side="${id}" style="--side:${SIDES[id].color}">${id}<small>${SIDES[id].name}</small></button>`)
+        .join('') + `</div>`);
+    document.querySelector('.daily')?.insertAdjacentHTML('beforeend',
+      `<button id="btn-levels">Награды за уровень<em id="level-badge" hidden></em></button>` +
+      `<button id="btn-promo">Промокод</button>`);
+  }
+
+  private buildMatchExtras(): void {
+    this.pauseButton.id = 'btn-pause';
+    this.pauseButton.textContent = 'II';
+    this.pauseButton.setAttribute('aria-label', 'Меню паузы');
+    this.pauseMenu.id = 'pause-menu';
+    this.editor.id = 'layout-editor';
+    this.pauseButton.hidden = this.pauseMenu.hidden = this.editor.hidden = true;
+    // вне #hud: там touchstart отменяет обычные нажатия
+    document.body.append(this.pauseButton, this.pauseMenu, this.editor);
+    // выход из матча теперь в меню паузы, но обработчик остаётся на старой кнопке
+    $('btn-exit').hidden = true;
+
+    this.pauseButton.addEventListener('click', () => this.openPause());
+    this.pauseMenu.addEventListener('click', (e) => {
+      const act = (e.target as HTMLElement).closest<HTMLElement>('[data-pause]')?.dataset.pause;
+      if (act === 'resume') this.closePause();
+      else if (act === 'layout') this.openEditor();
+      else if (act === 'leave') {
+        this.closePause();
+        $('btn-exit').click();
+      }
+    });
+    this.bindEditor();
   }
 
   private bindTabs(): void {
@@ -169,7 +287,10 @@ export class UI {
     on('btn-friends', () => this.findFriends());
     on('plus-silver', () => this.claimBonus());
     on('plus-gold', () => this.claimBonus());
-    on('btn-play', () => this.onStart(this.mode));
+    on('btn-play', () => this.openSideScreen());
+    on('btn-levels', () => this.openLevels());
+    on('btn-promo', () => this.openPromo());
+    document.querySelector('.rank')?.addEventListener('click', () => this.openLevels());
     on('btn-mode', () => (this.modeScreen.hidden = false));
     on('roulette-close', () => ($('roulette').hidden = true));
     on('result-ok', () => {
@@ -183,17 +304,40 @@ export class UI {
         this.passModal.hidden = false;
         return;
       }
-      const btn = target.closest<HTMLButtonElement>('button[data-act]');
-      if (!btn) return;
-      const id = btn.dataset.id as string;
-      switch (btn.dataset.act) {
-        case 'open': this.openCase(id); break;
-        case 'equip': this.eco.equip(id); break;
-        case 'sell': this.eco.sell(id); break;
-        case 'buy': this.eco.buy(id); break;
-        case 'stick': this.openPicker(id); break;
+      const side = target.closest<HTMLElement>('[data-side]')?.dataset.side;
+      if (side) {
+        this.eco.setSide(side as Side);
+        return;
       }
+      const btn = target.closest<HTMLButtonElement>('button[data-act]');
+      if (btn) this.runAction(btn);
     });
+  }
+
+  /** общие действия карточек в лобби и в окнах */
+  private runAction(btn: HTMLButtonElement): void {
+    const id = btn.dataset.id as string;
+    const act = btn.dataset.act;
+    // разбор необратим: первое нажатие только взводит кнопку
+    if (act === 'dismantle' && this.dismantleArmed !== id) {
+      this.dismantleArmed = id;
+      this.renderInventory();
+      return;
+    }
+    this.dismantleArmed = '';
+    switch (act) {
+      case 'open': this.openCase(id); break;
+      case 'buy-case': this.eco.buyCase(id); break;
+      case 'contents': this.openContents(id); break;
+      case 'equip': this.eco.equip(id); break;
+      case 'sell': this.eco.sell(id); break;
+      case 'buy': this.eco.buy(id); break;
+      case 'stick': this.openPicker(id); break;
+      case 'dismantle': this.eco.dismantle(id); break;
+      case 'craft': this.craft(id as Rarity); break;
+      case 'charm': this.openCharms(id); break;
+      case 'buy-charm': this.eco.buyCharm(id as CharmId); break;
+    }
   }
 
   private claimBonus(): void {
@@ -238,6 +382,173 @@ export class UI {
       if (btn.dataset.uid) this.eco.applySticker(btn.dataset.uid, this.sticker);
       this.picker.hidden = true;
     });
+
+    this.sideScreen.addEventListener('click', (e) => {
+      const target = e.target as HTMLElement;
+      const side = target.closest<HTMLElement>('[data-pick]')?.dataset.pick as Side | undefined;
+      if (side) {
+        this.sideScreen.hidden = true;
+        this.eco.setSide(side);
+        this.onStart(this.mode, side);
+      } else if (target.closest('[data-close]')) this.sideScreen.hidden = true;
+    });
+
+    this.levelModal.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button');
+      if (!btn) return;
+      if (btn.dataset.claim === 'all') this.eco.pendingLevels().forEach((l) => this.eco.claimLevel(l));
+      else if (btn.dataset.claim) this.eco.claimLevel(Number(btn.dataset.claim));
+      else this.levelModal.hidden = true;
+    });
+
+    for (const win of [this.caseModal, this.charmModal, this.revealModal, this.promoModal]) {
+      win.addEventListener('click', (e) => {
+        const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button');
+        if (!btn) return;
+        if (btn.hasAttribute('data-close')) {
+          win.hidden = true;
+        } else if (btn.dataset.act === 'attach') {
+          this.eco.attachCharm(this.charmTarget, btn.dataset.id as CharmId);
+        } else if (btn.dataset.act === 'detach') {
+          this.eco.detachCharm(this.charmTarget);
+        } else if (btn.dataset.act) {
+          if (btn.dataset.act === 'open') win.hidden = true;
+          this.runAction(btn);
+        }
+      });
+    }
+  }
+
+  // ---------- выбор стороны ----------
+  private openSideScreen(): void {
+    const mode = MODES.find((m) => m.id === this.mode)!;
+    const bombs = this.mode === 'defuse' || this.mode === 'allies';
+    this.sideScreen.innerHTML =
+      `<div class="box wide"><h2>Выберите команду</h2><p>${mode.name}: ${mode.hint}</p><div class="side-grid">` +
+      (['CT', 'T'] as Side[]).map((id) => {
+        const side = SIDES[id];
+        const task = bombs ? side.bombTask : this.mode === 'arms' ? 'пройдите всё оружие первым' : 'уничтожьте противников';
+        return `<button class="side-card ${this.eco.data.side === id ? 'active' : ''}" data-pick="${id}" style="--side:${side.color}">` +
+          `${itemArt(this.eco.equippedAgent(id))}<b>${side.name} (${id})</b><span>${this.eco.equippedAgent(id).name}</span><small>Задача: ${task}</small></button>`;
+      }).join('') +
+      `</div><button data-close>Назад</button></div>`;
+    this.sideScreen.hidden = false;
+  }
+
+  // ---------- промокоды ----------
+  private openPromo(): void {
+    this.promoModal.innerHTML =
+      `<div class="box"><h2>Промокод</h2><form class="promo-form">` +
+      `<input name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Введите код" ` +
+      `style="-webkit-user-select:text;user-select:text;font-size:16px">` +
+      `<button type="submit">Активировать</button></form><p class="promo-msg" aria-live="polite"></p>` +
+      `<button data-close>Закрыть</button></div>`;
+    this.promoModal.querySelector('form')!.addEventListener('submit', (e) => {
+      e.preventDefault();
+      void this.redeem();
+    });
+    this.promoModal.hidden = false;
+  }
+
+  private async redeem(): Promise<void> {
+    const input = this.promoModal.querySelector('input')!;
+    const msg = this.promoModal.querySelector<HTMLElement>('.promo-msg')!;
+    const result = await redeemCode(this.eco, input.value);
+    const errors = { used: 'Этот код уже использован', unknown: 'Код не найден', empty: 'Введите код' };
+    msg.textContent = result.status === 'ok' ? `Получено: ${rewardLabel(result.reward)}` : errors[result.status];
+    if (result.status === 'ok') input.value = '';
+  }
+
+  // ---------- награды за уровень ----------
+  private openLevels(): void {
+    this.levelModal.hidden = false;
+    this.renderLevels();
+  }
+
+  private renderLevels(): void {
+    const info = this.eco.levelInfo();
+    const pending = this.eco.pendingLevels();
+    const scroll = this.levelModal.querySelector('.box')?.scrollTop ?? 0;
+    // сначала то, что можно забрать, потом ближайшие уровни, в конце полученные
+    const next = Array.from({ length: 8 }, (_, i) => info.level + 1 + i);
+    const claimed = [...this.eco.data.levelClaimed].sort((a, b) => b - a);
+    const row = (level: number, status: 'ready' | 'locked' | 'claimed') =>
+      `<div class="pass-row ${status}"><b>Ур. ${level}</b><span>${rewardLabel(levelReward(level))}</span>` +
+      `<button data-claim="${level}" ${status === 'ready' ? '' : 'disabled'}>` +
+      `${{ ready: 'Забрать', locked: 'Закрыто', claimed: 'Получено' }[status]}</button></div>`;
+    this.levelModal.innerHTML =
+      `<div class="box"><h2>Награды за уровень</h2><p>Уровень ${info.level}: ${info.current} / ${info.need} XP</p>` +
+      (pending.length > 1 ? `<button data-claim="all">Забрать всё (${pending.length})</button>` : '') +
+      pending.map((l) => row(l, 'ready')).join('') +
+      next.map((l) => row(l, 'locked')).join('') +
+      claimed.map((l) => row(l, 'claimed')).join('') +
+      `<button>Закрыть</button></div>`;
+    this.levelModal.querySelector('.box')!.scrollTop = scroll;
+  }
+
+  // ---------- содержимое кейса ----------
+  private openContents(caseId: string): void {
+    this.caseView = caseId;
+    this.caseModal.hidden = false;
+    this.renderContents();
+  }
+
+  private renderContents(): void {
+    const def = CASES.find((c) => c.id === this.caseView);
+    if (!def) return;
+    const owned = this.eco.ownedCount(def.id);
+    this.caseModal.innerHTML =
+      `<div class="box wide"><h2>${def.name}</h2><p>В инвентаре: ${owned}</p>` +
+      caseContents(def.id).map((g) =>
+        `<h3 style="color:${RARITY_COLORS[g.rarity]}">${g.rarity} — ${g.chance.toFixed(2)}%</h3>` +
+        `<div class="grid" style="width:100%">${g.skins.map((s) => card(s, '')).join('')}</div>`,
+      ).join('') +
+      (owned
+        ? `<button data-act="open" data-id="${def.id}">Открыть</button>`
+        : `<button data-act="buy-case" data-id="${def.id}" ${this.eco.canBuyCase(def.id) ? '' : 'disabled'}>Купить за ${def.price} ${currencyName(def)}</button>`) +
+      `<button data-close>Закрыть</button></div>`;
+  }
+
+  // ---------- брелки ----------
+  private openCharms(uid: string): void {
+    this.charmTarget = uid;
+    this.charmModal.hidden = false;
+    this.renderCharms();
+  }
+
+  private renderCharms(): void {
+    const item = this.eco.data.items.find((i) => i.uid === this.charmTarget);
+    if (!item) {
+      this.charmModal.hidden = true;
+      return;
+    }
+    const skin = getSkin(item.skinId)!;
+    this.charmModal.innerHTML =
+      `<div class="box"><h2>Брелок на ${skinTitle(skin)}</h2>${itemArt(skin, item.pattern)}` +
+      (item.charm
+        ? `<p>${charmIcon(item.charm)} Сейчас: ${CHARMS[item.charm].name}</p><button data-act="detach">Снять</button>`
+        : '<p>Брелок не надет</p>') +
+      `<div class="grid" style="width:100%">` +
+      (Object.keys(CHARMS) as CharmId[]).map((id) => {
+        const c = CHARMS[id];
+        const n = this.eco.charmCount(id);
+        const button = n
+          ? `<button data-act="attach" data-id="${id}">Повесить (${n})</button>`
+          : `<button data-act="buy-charm" data-id="${id}" ${this.eco.data.gold < c.price ? 'disabled' : ''}>Купить за ${c.price} Gold</button>`;
+        return `<div class="card" style="--r:${RARITY_COLORS[c.rarity]}"><b>${c.name}</b><small>${c.rarity}</small>${charmIcon(id, 44)}${button}</div>`;
+      }).join('') +
+      `</div><button data-close>Закрыть</button></div>`;
+  }
+
+  // ---------- крафт ----------
+  private craft(rarity: Rarity): void {
+    const result = this.eco.craft(rarity);
+    if (!result) return;
+    const { skin, item } = result;
+    this.revealModal.innerHTML =
+      `<div class="box"><h2>Создано из фрагментов</h2>${card(skin, '', item.pattern)}` +
+      `<button data-close>Забрать</button></div>`;
+    this.revealModal.hidden = false;
   }
 
   private openPicker(stickerUid: string): void {
@@ -248,7 +559,7 @@ export class UI {
     this.picker.innerHTML =
       `<div class="box"><h2>Куда наклеить?</h2>` +
       (targets.length
-        ? targets.map((i) => `<button data-uid="${i.uid}">${title(getSkin(i.skinId)!)} (${i.stickers?.length ?? 0}/${MAX_STICKERS})</button>`).join('')
+        ? targets.map((i) => `<button data-uid="${i.uid}">${skinTitle(getSkin(i.skinId)!)} (${i.stickers?.length ?? 0}/${MAX_STICKERS})</button>`).join('')
         : '<p>Сначала получите скин на оружие.</p>') +
       `<button>Отмена</button></div>`;
     this.picker.hidden = false;
@@ -260,7 +571,7 @@ export class UI {
     const labels = { locked: 'Закрыто', ready: 'Забрать', claimed: 'Получено' };
     const rows = PASS_REWARDS.map((r) => {
       const status = this.eco.passStatus(r.level);
-      return `<div class="pass-row ${status}"><b>Ур. ${r.level}</b><span>${rewardText(r)}</span>` +
+      return `<div class="pass-row ${status}"><b>Ур. ${r.level}</b><span>${passText(r)}</span>` +
         `<button data-level="${r.level}" ${status === 'ready' ? '' : 'disabled'}>${labels[status]}</button></div>`;
     }).join('');
     this.passModal.innerHTML =
@@ -295,7 +606,8 @@ export class UI {
       video: ['ВИДЕО',
         quality('detail', 'Детализация') + quality('resolution', 'Разрешение и дальность') +
         `<p>Текстуры карты меняются после перезапуска игры.</p>`],
-      controls: ['УПРАВЛЕНИЕ', range('sensitivity', 'Чувствительность камеры', 0.2, 3, 0.1, s.sensitivity)],
+      controls: ['УПРАВЛЕНИЕ', range('sensitivity', 'Чувствительность камеры', 0.2, 3, 0.1, s.sensitivity) +
+        `<div class="set-row">Расположение кнопок боя<button data-layout>Изменить</button></div>`],
       sound: ['ЗВУК', range('volume', 'Громкость', 0, 1, 0.1, s.volume)],
     };
 
@@ -326,6 +638,10 @@ export class UI {
     tab.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button');
       if (!btn) return;
+      if (btn.hasAttribute('data-layout')) {
+        this.openEditor();
+        return;
+      }
       const { page, color, quality, value } = btn.dataset;
       if (page) this.settingsTab = page as SettingsTab;
       if (color) this.eco.setSettings({ crosshair: { color: color as CrosshairColor } });
@@ -365,8 +681,9 @@ export class UI {
     $('pass-level').textContent = String(info.level);
     $('xp-text').textContent = `${info.current} / ${info.need}`;
     $('xp-fill').style.width = `${(info.current / info.need) * 100}%`;
-    $('inv-badge').textContent = String(d.items.length);
-    $('inv-badge').hidden = !d.items.length;
+    const total = d.items.length + Object.values(d.cases).reduce((a, b) => a + b, 0);
+    $('inv-badge').textContent = String(total);
+    $('inv-badge').hidden = !total;
 
     $<HTMLButtonElement>('bonus-start').disabled = d.startClaimed;
     const daily = $<HTMLButtonElement>('btn-daily');
@@ -374,15 +691,25 @@ export class UI {
     daily.textContent = daily.disabled ? 'Ежедневная получена' : 'Забрать 150 Silver и 3 Gold';
 
     const match = $<HTMLButtonElement>('bonus-match');
-    match.disabled = !d.pendingSilver && !d.pendingGold;
+    const fragments = Object.values(d.pendingFragments).reduce((a, b) => a + (b ?? 0), 0);
+    match.disabled = !d.pendingSilver && !d.pendingGold && !fragments;
     match.textContent = match.disabled
       ? 'Наград за матчи пока нет'
-      : `Забрать ${d.pendingSilver} Silver и ${d.pendingGold} Gold`;
+      : `Забрать ${d.pendingSilver} Silver, ${d.pendingGold} Gold, ${fragments} фрагм.`;
+
+    document.querySelectorAll<HTMLElement>('#side-switch [data-side]').forEach((b) =>
+      b.classList.toggle('active', b.dataset.side === d.side));
+    const levels = this.eco.pendingLevels().length;
+    $('level-badge').textContent = String(levels);
+    $('level-badge').hidden = !levels;
 
     this.renderCases();
     this.renderInventory();
     this.renderMarket();
     this.renderPass();
+    if (!this.levelModal.hidden) this.renderLevels();
+    if (!this.caseModal.hidden) this.renderContents();
+    if (!this.charmModal.hidden) this.renderCharms();
   }
 
   private renderCases(): void {
@@ -393,11 +720,20 @@ export class UI {
         const chances = odds(c)
           .map((p, i) => (p ? `<small style="color:${RARITY_COLORS[RARITIES[i]]}">${RARITIES[i]} ${p.toFixed(2)}%</small>` : ''))
           .join('');
-        const free = this.eco.freeCount(c.id);
-        const label = free ? `Открыть бесплатно (${free})` : `${c.price} ${c.currency === 'gold' ? 'Gold' : 'Silver'}`;
-        return `<div class="card"><b>${c.name}</b>${caseIcon(c)}${chances}<button data-act="open" data-id="${c.id}" ${this.eco.canOpen(c.id) ? '' : 'disabled'}>${label}</button></div>`;
+        const owned = this.eco.ownedCount(c.id);
+        return `<div class="card"><b>${c.name}</b>${caseIcon(c)}${chances}` +
+          `<button data-act="buy-case" data-id="${c.id}" ${this.eco.canBuyCase(c.id) ? '' : 'disabled'}>Купить за ${c.price} ${currencyName(c)}</button>` +
+          `<button data-act="contents" data-id="${c.id}">Содержимое</button>` +
+          (owned ? `<small>В инвентаре: ${owned}</small>` : '') + `</div>`;
       }).join(''),
-    ).join('');
+    ).join('') +
+      `<h3 class="group">Брелки</h3>` +
+      (Object.keys(CHARMS) as CharmId[]).map((id) => {
+        const c = CHARMS[id];
+        return `<div class="card" style="--r:${RARITY_COLORS[c.rarity]}"><b>${c.name}</b><small>${c.rarity}</small>${charmIcon(id, 44)}` +
+          `<button data-act="buy-charm" data-id="${id}" ${this.eco.data.gold < c.price ? 'disabled' : ''}>Купить за ${c.price} Gold</button>` +
+          `<small>В коллекции: ${this.eco.charmCount(id)}</small></div>`;
+      }).join('');
   }
 
   private inventoryCard(item: Item): string {
@@ -406,24 +742,53 @@ export class UI {
     const stickers = (item.stickers ?? [])
       .map((id) => `<i style="display:inline-block;width:14px;height:14px;border-radius:50%;background:${getSkin(id)?.colors[0]}"></i>`)
       .join(' ');
-    const action = s.kind === 'sticker'
+    const charm = item.charm ? charmIcon(item.charm, 20) : '';
+    let actions = s.kind === 'sticker'
       ? `<button data-act="stick" data-id="${item.uid}">Наклеить</button>`
       : `<button data-act="equip" data-id="${item.uid}" ${on ? 'disabled' : ''}>${on ? 'Экипировано' : 'Экипировать'}</button>`;
-    return card(s, `<div>${stickers}</div>${action}<button data-act="sell" data-id="${item.uid}">Продать за ${this.eco.sellValue(s.id)} Gold</button>`);
+    if (s.kind === 'weapon') actions += `<button data-act="charm" data-id="${item.uid}">Брелок</button>`;
+    actions += `<button data-act="sell" data-id="${item.uid}">Продать за ${this.eco.sellValue(s.id)} Gold</button>`;
+    if (s.kind !== 'sticker') {
+      actions += `<button data-act="dismantle" data-id="${item.uid}">` +
+        `${this.dismantleArmed === item.uid ? 'Точно разобрать?' : `Разобрать (+${DISMANTLE_YIELD} фрагм.)`}</button>`;
+    }
+    return card(s, `<div class="attachments">${stickers}${charm}</div>${actions}`, item.pattern);
   }
 
   private renderInventory(): void {
     const items = [...this.eco.data.items].reverse();
-    $('inventory').innerHTML = items.length
-      ? items.map((i) => this.inventoryCard(i)).join('')
-      : '<p>Инвентарь пуст. Откройте кейс или купите предмет на рынке.</p>';
+    const cases = CASES.filter((c) => this.eco.ownedCount(c.id) > 0);
+    const fragments = RARITIES.map((r) => {
+      const n = this.eco.data.fragments[r];
+      return `<div class="card" data-rarity="${r}" style="--r:${RARITY_COLORS[r]}"><b>${r}</b><small>${n} / ${CRAFT_COST} фрагментов</small>` +
+        `<button data-act="craft" data-id="${r}" ${this.eco.canCraft(r) ? '' : 'disabled'}>Создать скин</button></div>`;
+    }).join('');
+    const charms = (Object.keys(CHARMS) as CharmId[])
+      .filter((id) => this.eco.charmCount(id) > 0)
+      .map((id) => `<div class="card" style="--r:${RARITY_COLORS[CHARMS[id].rarity]}"><b>${CHARMS[id].name}</b>` +
+        `<small>Брелок × ${this.eco.charmCount(id)}</small>${charmIcon(id, 44)}</div>`)
+      .join('');
+
+    $('inventory').innerHTML =
+      (cases.length
+        ? `<h3 class="group">Кейсы</h3>` + cases.map((c) =>
+          `<div class="card"><b>${c.name}</b><small>× ${this.eco.ownedCount(c.id)}</small>${caseIcon(c)}` +
+          `<button data-act="open" data-id="${c.id}">Открыть</button>` +
+          `<button data-act="contents" data-id="${c.id}">Содержимое</button></div>`).join('')
+        : '') +
+      `<h3 class="group">Предметы</h3>` +
+      (items.length
+        ? items.map((i) => this.inventoryCard(i)).join('')
+        : '<p>Предметов пока нет. Откройте кейс или купите предмет на рынке.</p>') +
+      (charms ? `<h3 class="group">Брелки</h3>${charms}` : '') +
+      `<h3 class="group">Крафт из фрагментов</h3>${fragments}`;
   }
 
   private renderMarket(): void {
     const rarity = $<HTMLSelectElement>('f-rarity').value;
     const kind = $<HTMLSelectElement>('f-weapon').value;
     const list = SKINS
-      .filter((s) => s.id !== DEFAULT_AGENT.id && (!rarity || s.rarity === rarity) && (!kind || s.kind === kind))
+      .filter((s) => (!rarity || s.rarity === rarity) && (!kind || s.kind === kind))
       .sort((a, b) => priceOf(a) - priceOf(b));
     $('market').innerHTML = list.length
       ? list.map((s) => card(s,
@@ -435,11 +800,11 @@ export class UI {
   // ---------- рулетка ----------
   private openCase(id: string): void {
     if (this.spinning) return;
-    const result = this.eco.openCase(id);
+    const result = this.eco.openOwnedCase(id);
     if (result) this.spin(result);
   }
 
-  private spin({ strip, winIndex, skin }: CaseResult): void {
+  private spin({ strip, winIndex, skin, item }: CaseResult): void {
     this.spinning = true;
     const el = $('strip');
     const close = $<HTMLButtonElement>('roulette-close');
@@ -449,7 +814,8 @@ export class UI {
     el.style.transition = 'none';
     el.style.transform = 'translateX(0)';
     el.innerHTML = strip
-      .map((s) => `<div class="item" data-rarity="${s.rarity}" style="--r:${RARITY_COLORS[s.rarity]}">${itemArt(s)}<span>${s.name}</span></div>`)
+      .map((s, i) => `<div class="item" data-rarity="${s.rarity}" style="--r:${RARITY_COLORS[s.rarity]}">` +
+        `${itemArt(s, i === winIndex ? item.pattern : undefined)}<span>${s.name}</span></div>`)
       .join('');
     $('roulette').hidden = false;
 
@@ -461,7 +827,8 @@ export class UI {
     window.setTimeout(() => {
       this.spinning = false;
       close.disabled = false;
-      label.textContent = `${title(skin)} (${skin.rarity})`;
+      const pattern = item.pattern === undefined ? '' : `, паттерн ${formatPattern(item.pattern)}`;
+      label.textContent = `${skinTitle(skin)} (${skin.rarity}${pattern})`;
       label.style.color = RARITY_COLORS[skin.rarity];
     }, 5100);
   }
@@ -470,8 +837,12 @@ export class UI {
   showMatch(): void {
     $('lobby').hidden = true;
     $('hud').hidden = false;
-    this.passModal.hidden = this.modeScreen.hidden = this.picker.hidden = true;
+    $('hud').dataset.side = this.eco.data.side;
+    this.closeWindows();
+    this.closePause();
+    this.pauseButton.hidden = false;
     document.body.classList.add('in-match');
+    this.applyLayout();
   }
 
   showLobby(): void {
@@ -479,8 +850,172 @@ export class UI {
     $('hud').hidden = true;
     $('buy-menu').hidden = true;
     $('scope').hidden = true;
+    this.closePause();
+    this.pauseButton.hidden = true;
     document.body.classList.remove('in-match');
     this.render();
+  }
+
+  private closeWindows(): void {
+    for (const el of [this.passModal, this.modeScreen, this.picker, this.sideScreen, this.promoModal,
+      this.levelModal, this.caseModal, this.charmModal, this.revealModal]) el.hidden = true;
+  }
+
+  // ---------- меню паузы ----------
+  private openPause(): void {
+    this.paused = true;
+    $('buy-menu').hidden = true;
+    const players = this.roster();
+    const column = (side: Side) =>
+      `<div class="team" style="--side:${SIDES[side].color}"><h3>${side === 'CT' ? 'Оборона (CT)' : 'Атака (T)'}</h3>` +
+      players.filter((p) => p.side === side).map((p) =>
+        `<div class="player ${p.you ? 'you' : ''} ${p.alive ? '' : 'dead'}"><b>${p.you ? $('nickname').textContent : p.name}</b>` +
+        `<span>${p.kills}</span></div>`).join('') + `</div>`;
+    this.pauseMenu.innerHTML =
+      `<nav><button data-pause="resume" aria-label="Продолжить">←</button>` +
+      `<button data-pause="layout" aria-label="Кнопки управления">⚙</button></nav>` +
+      `<div class="pause-body scroll"><h2>Меню паузы</h2><div class="teams">${column('CT')}${column('T')}</div>` +
+      `<footer><button data-pause="resume">Продолжить</button><button data-pause="layout">Кнопки</button>` +
+      `<button data-pause="leave">Покинуть матч</button></footer></div>`;
+    this.pauseMenu.hidden = false;
+    // класс после кадра, чтобы сработал CSS-переход выезда
+    requestAnimationFrame(() => this.pauseMenu.classList.add('open'));
+  }
+
+  private closePause(): void {
+    this.paused = false;
+    this.pauseMenu.classList.remove('open');
+    this.pauseMenu.hidden = true;
+    this.editor.hidden = true;
+  }
+
+  // ---------- раскладка кнопок ----------
+  /** расставить кнопки боя по сохранённой раскладке */
+  applyLayout(): void {
+    const layout = this.eco.data.settings.layout;
+    for (const id of Object.keys(HUD_BUTTONS) as HudButtonId[]) {
+      const el = document.getElementById(id);
+      if (!el) continue;
+      if (!this.originalStyles.has(el)) this.originalStyles.set(el, el.style.cssText);
+      const original = this.originalStyles.get(el)!;
+      // не трогаем hidden: им управляет игра
+      el.style.cssText = original;
+      const joy = id === 'joy-zone' ? $('joy') : null;
+      if (joy) joy.style.cssText = '';
+      const spot = layout[id];
+      if (!spot) continue;
+      const values: Record<(typeof LAYOUT_PROPS)[number], string> = {
+        left: `${spot.x * 100}%`, top: `${spot.y * 100}%`, right: 'auto', bottom: 'auto',
+        transform: `translate(-50%, -50%)${joy ? '' : ` scale(${spot.scale})`}`,
+      };
+      // important: в CSS есть правило для #btn-knife с !important
+      for (const prop of LAYOUT_PROPS) el.style.setProperty(prop, values[prop], 'important');
+      if (joy) {
+        el.style.width = '36%';
+        el.style.height = '55%';
+        joy.style.cssText = `left:50%;top:50%;bottom:auto;transform:translate(-50%,-50%) scale(${spot.scale})`;
+      }
+    }
+  }
+
+  /** где кнопка стоит сейчас: из раскладки или из CSS */
+  private spotOf(id: HudButtonId): ButtonLayout {
+    const saved = this.eco.data.settings.layout[id];
+    if (saved) return { ...saved };
+    const el = document.getElementById(id === 'joy-zone' ? 'joy' : id);
+    const hud = $('hud');
+    if (el) {
+      // на миг показываем скрытое, чтобы измерить; до отрисовки кадра всё вернётся
+      const hudHidden = hud.hidden;
+      const elHidden = el.hidden;
+      hud.hidden = el.hidden = false;
+      const r = el.getBoundingClientRect();
+      hud.hidden = hudHidden;
+      el.hidden = elHidden;
+      if (r.width) {
+        return { x: (r.left + r.width / 2) / window.innerWidth, y: (r.top + r.height / 2) / window.innerHeight, scale: 1 };
+      }
+    }
+    const [x, y] = FALLBACK_SPOTS[id];
+    return { x, y, scale: 1 };
+  }
+
+  private openEditor(): void {
+    this.draft = { ...this.eco.data.settings.layout };
+    this.applyLayout();
+    const ids = Object.keys(HUD_BUTTONS) as HudButtonId[];
+    this.editor.innerHTML =
+      `<div class="editor-bar"><b id="editor-name"></b>` +
+      `<input id="editor-scale" type="range" min="${LAYOUT_SCALE.min}" max="${LAYOUT_SCALE.max}" step="0.1" aria-label="Размер">` +
+      `<button data-edit="save">Сохранить</button><button data-edit="reset">Сброс</button><button data-edit="cancel">Отмена</button></div>` +
+      ids.map((id) => `<div class="ghost" data-ghost="${id}">${HUD_BUTTONS[id]}</div>`).join('');
+    this.editor.hidden = false;
+    ids.forEach((id) => this.placeGhost(id, this.spotOf(id)));
+    this.selectGhost(this.selected);
+  }
+
+  private placeGhost(id: HudButtonId, spot: ButtonLayout): void {
+    const ghost = this.editor.querySelector<HTMLElement>(`[data-ghost="${id}"]`)!;
+    ghost.dataset.x = String(spot.x);
+    ghost.dataset.y = String(spot.y);
+    ghost.dataset.scale = String(spot.scale);
+    const size = id === 'joy-zone' ? 120 : id === 'btn-fire' ? 86 : 66;
+    ghost.style.cssText = `position:absolute;left:${spot.x * 100}%;top:${spot.y * 100}%;width:${size}px;height:${size}px;` +
+      `transform:translate(-50%,-50%) scale(${spot.scale});touch-action:none`;
+  }
+
+  private ghostSpot(id: HudButtonId): ButtonLayout {
+    const d = this.editor.querySelector<HTMLElement>(`[data-ghost="${id}"]`)!.dataset;
+    return { x: Number(d.x), y: Number(d.y), scale: Number(d.scale) };
+  }
+
+  private selectGhost(id: HudButtonId): void {
+    this.selected = id;
+    this.editor.querySelectorAll<HTMLElement>('[data-ghost]').forEach((g) =>
+      g.classList.toggle('selected', g.dataset.ghost === id));
+    this.editor.querySelector('#editor-name')!.textContent = HUD_BUTTONS[id];
+    this.editor.querySelector<HTMLInputElement>('#editor-scale')!.value = String(this.ghostSpot(id).scale);
+  }
+
+  private bindEditor(): void {
+    let drag: { pointer: number; id: HudButtonId } | null = null;
+    const clampTo = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
+    const change = (id: HudButtonId, patch: Partial<ButtonLayout>) => {
+      const spot = { ...this.ghostSpot(id), ...patch };
+      this.placeGhost(id, spot);
+      this.draft[id] = spot; // сохраняются только тронутые кнопки
+      this.editor.querySelector(`[data-ghost="${id}"]`)!.classList.toggle('selected', id === this.selected);
+    };
+
+    this.editor.addEventListener('pointerdown', (e) => {
+      const ghost = (e.target as HTMLElement).closest<HTMLElement>('[data-ghost]');
+      if (!ghost) return;
+      const id = ghost.dataset.ghost as HudButtonId;
+      drag = { pointer: e.pointerId, id };
+      ghost.setPointerCapture(e.pointerId);
+      this.selectGhost(id);
+    });
+    this.editor.addEventListener('pointermove', (e) => {
+      if (!drag || drag.pointer !== e.pointerId) return;
+      change(drag.id, {
+        x: clampTo(e.clientX / window.innerWidth, 0.03, 0.97),
+        y: clampTo(e.clientY / window.innerHeight, 0.05, 0.95),
+      });
+    });
+    const drop = () => (drag = null);
+    this.editor.addEventListener('pointerup', drop);
+    this.editor.addEventListener('pointercancel', drop);
+    this.editor.addEventListener('input', (e) =>
+      change(this.selected, { scale: Number((e.target as HTMLInputElement).value) }));
+    this.editor.addEventListener('click', (e) => {
+      const act = (e.target as HTMLElement).closest<HTMLElement>('[data-edit]')?.dataset.edit;
+      if (!act) return;
+      if (act === 'save') this.eco.setSettings({ layout: this.draft });
+      if (act === 'reset') this.eco.resetLayout();
+      this.applyLayout();
+      if (act === 'reset') this.openEditor();
+      else this.editor.hidden = true;
+    });
   }
 
   updateHud(h: HudState): void {
@@ -511,24 +1046,51 @@ export class UI {
     window.setTimeout(() => (el.style.opacity = '0'), 120);
   }
 
-  toggleBuyMenu(money: number, onBuy: (w: WeaponId) => void): void {
+  /** 5 колонок по классам оружия, слева свой персонаж и союзники */
+  toggleBuyMenu(money: number, onBuy: (w: WeaponId) => void, current?: WeaponId): void {
     const menu = $('buy-menu');
     menu.hidden = !menu.hidden;
     if (menu.hidden) return;
-    menu.innerHTML = '';
-    Object.values(WEAPONS).filter((w) => !w.melee).forEach((w) => {
-      const b = document.createElement('button');
-      b.innerHTML = `${weaponIcon(w.id, this.eco.equippedSkin(w.id)?.colors)}${w.name}: $${w.buyPrice}`;
-      b.disabled = money < w.buyPrice;
-      b.addEventListener('click', () => {
-        menu.hidden = true;
-        onBuy(w.id);
-      });
-      menu.appendChild(b);
-    });
+
+    const players = this.roster();
+    const you = players.find((p) => p.you);
+    const held = current ?? you?.weapon;
+    const free = money >= 99999; // режимы без экономики
+    const icon = (w: WeaponId) => weaponIcon(w, this.eco.equippedSkin(w)?.colors, this.eco.equippedItem(w)?.pattern);
+    const armor = svg(`<path d="${ARMOR_ICON}" fill="currentColor"/>`, 'armor', '0 0 24 24', 24, 24);
+    const mates = players.filter((p) => !p.you && p.side === this.eco.data.side).slice(0, 4);
+
+    const slot = (name: string, weapon: WeaponId | undefined) =>
+      `<div class="buy-player"><b>${name}</b>${weapon ? icon(weapon) + armor : ''}</div>`;
+    const squad = slot($('nickname').textContent ?? '', held) +
+      Array.from({ length: 4 }, (_, i) => slot(mates[i]?.name ?? '', mates[i]?.weapon)).join('');
+
+    const columns = BUY_COLUMNS.map((col) =>
+      `<section class="buy-col"><h3>${col.name}</h3><div class="buy-list scroll">` +
+      Object.values(WEAPONS)
+        .filter((w) => w.slot === col.slot)
+        .sort((a, b) => a.buyPrice - b.buyPrice)
+        .map((w) => `<button class="buy-item ${w.id === held ? 'active' : ''}" data-weapon="${w.id}" ${money < w.buyPrice ? 'disabled' : ''}>` +
+          `${icon(w.id)}<span>${w.name}</span>${free ? '' : `<small>$${w.buyPrice}</small>`}</button>`)
+        .join('') +
+      `</div></section>`).join('');
+
+    menu.className = 'buy-menu';
+    menu.innerHTML =
+      `<div class="buy-squad">${squad}</div><div class="buy-cols">${columns}</div>` +
+      `${free ? '' : `<b class="buy-money">$${money}</b>`}<button class="buy-close" aria-label="Закрыть">✕</button>`;
+    // присваиваем, а не добавляем: меню открывают много раз
+    menu.onclick = (e) => {
+      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button');
+      if (!btn || btn.disabled) return;
+      menu.hidden = true;
+      if (btn.dataset.weapon) onBuy(btn.dataset.weapon as WeaponId);
+    };
   }
 
   showResult(title: string, text: string): void {
+    this.closePause();
+    this.pauseButton.hidden = true;
     $('result-title').textContent = title;
     $('result-text').textContent = text;
     $('result').hidden = false;
