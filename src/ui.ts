@@ -26,6 +26,20 @@ export interface HudState {
   time: number;
 }
 
+/** срабатывает в момент касания, не дожидаясь click (на iPhone он теряется, пока другой палец на джойстике) */
+function onPress(el: HTMLElement, fn: () => void): void {
+  el.addEventListener('pointerdown', (e) => {
+    if (e.button) return;
+    e.preventDefault();
+    fn();
+  });
+  // без touchend по умолчанию iOS не пришлёт второй «призрачный» click
+  el.addEventListener('touchend', (e) => e.preventDefault(), { passive: false });
+}
+
+const escapeHtml = (text: string): string =>
+  text.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+
 /** участник матча для меню паузы и закупки */
 export interface RosterEntry {
   name: string;
@@ -412,10 +426,10 @@ const ST_BADGE = '<i style="justify-self:center;font:900 13px/1 sans-serif;font-
 const card = (s: Skin, extra: string, item?: Item): string =>
   `<div class="card" data-rarity="${s.rarity}" style="--r:${RARITY_COLORS[s.rarity]}">` +
   `<b>${item ? itemTitle(item) : skinTitle(s)}</b>` +
-  (item?.stattrak ? ST_BADGE : '') +
+  (item?.stattrak && canStatTrak(s) ? ST_BADGE : '') +
   `<small>${s.rarity}${s.style ? ` · ${PATTERN_STYLE_LABELS[s.style]}` : ''}` +
   `${item?.pattern === undefined ? '' : ` · паттерн ${formatPattern(item.pattern)}`}</small>` +
-  (item?.stattrak ? `<small style="color:#ff8a1f">StatTrak: ${item.kills ?? 0}</small>` : '') +
+  (item?.stattrak && canStatTrak(s) ? `<small style="color:#ff8a1f">StatTrak: ${item.kills ?? 0}</small>` : '') +
   `${itemArt(s, item?.pattern)}${extra}</div>`;
 
 const passText = (r: PassReward): string =>
@@ -530,6 +544,10 @@ export class UI {
   private selected: HudButtonId = 'btn-fire';
   private originalStyles = new Map<HTMLElement, string>();
 
+  private scoreboard = document.createElement('div');
+  /** смерти за матч по ключу «сторона:имя», у игрока ключ «you» */
+  private deaths = new Map<string, number>();
+
   constructor(
     private eco: Economy,
     private onStart: (mode: GameMode, side: Side) => void,
@@ -540,6 +558,8 @@ export class UI {
     pointer.textContent = '.reel::after { background: #ffd257; width: 3px; box-shadow: 0 0 8px 2px #ffb020; z-index: 1; }';
     document.head.appendChild(pointer);
     this.bindMatchMenu();
+    this.bindScoreboard();
+    this.bindBuyButton();
     this.bindTabs();
     this.bindActions();
     this.bindModals();
@@ -555,7 +575,9 @@ export class UI {
   private bindMatchMenu(): void {
     // выход из матча в меню, но обработчик main.ts остаётся на старой кнопке
     $('btn-exit').hidden = true;
-    this.pauseButton.addEventListener('click', () => this.openPause());
+    onPress(this.pauseButton, () => this.openPause());
+    // клавиатура (Enter/Space) присылает click без касания
+    this.pauseButton.addEventListener('click', (e) => { if (!e.detail) this.openPause(); });
     this.pauseMenu.addEventListener('click', (e) => {
       const el = (e.target as HTMLElement).closest<HTMLElement>('[data-pause], [data-switch]');
       if (!el) return;
@@ -579,6 +601,50 @@ export class UI {
       }
     });
     this.bindEditor();
+  }
+
+  // ---------- таблица счёта ----------
+  private bindScoreboard(): void {
+    this.scoreboard.id = 'scoreboard';
+    this.scoreboard.hidden = true;
+    $('hud').append(this.scoreboard);
+    onPress(document.querySelector<HTMLElement>('.scorebar')!, () => this.toggleScoreboard());
+    onPress(this.scoreboard, () => this.toggleScoreboard(false));
+    window.addEventListener('keydown', (e) => {
+      if (e.key !== 'Tab' || $('hud').hidden || !this.pauseMenu.hidden) return;
+      e.preventDefault();
+      if (!e.repeat) this.toggleScoreboard();
+    });
+  }
+
+  private toggleScoreboard(show = this.scoreboard.hidden): void {
+    this.scoreboard.hidden = !show;
+    if (show) this.renderScoreboard();
+  }
+
+  private renderScoreboard(): void {
+    const players = this.roster();
+    const team = (side: Side) =>
+      `<table style="--side:${SIDES[side].color}"><caption>${side}</caption>` +
+      `<thead><tr><th>Игрок</th><th>K</th><th>D</th><th>Статус</th></tr></thead><tbody>` +
+      players.filter((p) => p.side === side).sort((a, b) => b.kills - a.kills).map((p) =>
+        `<tr class="${p.you ? 'you' : ''} ${p.alive ? '' : 'dead'}"><td>${escapeHtml(p.name)}</td><td>${p.kills}</td>` +
+        `<td>${this.deaths.get(p.you ? 'you' : `${side}:${p.name}`) ?? 0}</td><td>${p.alive ? 'Жив' : 'Мёртв'}</td></tr>`).join('') +
+      `</tbody></table>`;
+    const html = team('CT') + team('T');
+    // перерисовываем только при изменениях: метод вызывается каждый кадр
+    if (this.scoreboard.dataset.html !== html) {
+      this.scoreboard.dataset.html = html;
+      this.scoreboard.innerHTML = html;
+    }
+  }
+
+  /** обработчик закупки живёт в main.ts на click, поэтому вызываем его сразу по касанию */
+  private bindBuyButton(): void {
+    const button = $<HTMLButtonElement>('btn-buy');
+    // настоящий click мышью гасим, иначе меню откроется и тут же закроется
+    button.addEventListener('click', (e) => { if (e.detail) e.stopImmediatePropagation(); }, true);
+    onPress(button, () => button.click());
   }
 
   private bindTabs(): void {
@@ -1227,7 +1293,7 @@ export class UI {
     el.style.transform = 'translateX(0)';
     el.innerHTML = strip
       .map((s, i) => `<div class="item" data-rarity="${s.rarity}" style="--r:${RARITY_COLORS[s.rarity]}">` +
-        `${i === winIndex && item.stattrak ? ST_BADGE : ''}` +
+        `${i === winIndex && item.stattrak && canStatTrak(s) ? ST_BADGE : ''}` +
         `${itemArt(s, i === winIndex ? item.pattern : undefined)}<span>${s.name}</span></div>`)
       .join('');
     $('roulette').hidden = false;
@@ -1241,7 +1307,7 @@ export class UI {
       this.spinning = false;
       close.disabled = false;
       const pattern = item.pattern === undefined ? '' : `, паттерн ${formatPattern(item.pattern)}`;
-      const st = item.stattrak ? 'ST ' : '';
+      const st = item.stattrak && canStatTrak(skin) ? 'ST ' : '';
       label.textContent = skin.caseId || skin.charmId
         ? `${skin.name}: добавлен в инвентарь`
         : `${st}${skinTitle(skin)} (${skin.rarity}${pattern})`;
@@ -1260,6 +1326,8 @@ export class UI {
     document.body.classList.add('in-match');
     this.applyLayout();
     $('killfeed').replaceChildren();
+    this.deaths.clear();
+    this.toggleScoreboard(false);
   }
 
   showLobby(): void {
@@ -1283,6 +1351,7 @@ export class UI {
     this.paused = true;
     this.pauseView = 'main';
     $('buy-menu').hidden = true;
+    this.toggleScoreboard(false);
     this.renderPause();
     this.pauseMenu.hidden = false;
     // класс после кадра, чтобы сработал CSS-переход выезда
@@ -1469,6 +1538,7 @@ export class UI {
     set('score-a', String(h.scoreA));
     set('score-b', String(h.scoreB));
     set('timer', `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`);
+    if (!this.scoreboard.hidden) this.renderScoreboard();
   }
 
   notice(text: string, ms = 2000): void {
@@ -1492,6 +1562,9 @@ export class UI {
       .join('');
     const row = document.createElement('li');
     const you = $('nickname').textContent;
+    const victim = e.victimTeam === 'ally' && e.victim === you
+      ? 'you' : `${sideOfTeam(e.victimTeam, this.eco.data.side)}:${e.victim}`;
+    this.deaths.set(victim, (this.deaths.get(victim) ?? 0) + 1);
     row.classList.toggle('you', e.killer === you || e.victim === you);
     row.innerHTML = weaponIcon(e.weapon, ['#e4e4e4', '#b9b9b9']) + icons;
     row.prepend(name(e.killer, e.killerTeam));
@@ -1568,6 +1641,7 @@ export class UI {
 
   showResult(title: string, text: string): void {
     this.closePause();
+    this.toggleScoreboard(false);
     this.pauseButton.hidden = true;
     $('result-title').textContent = title;
     $('result-text').textContent = text;
