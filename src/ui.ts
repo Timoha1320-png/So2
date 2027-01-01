@@ -11,6 +11,7 @@ import {
 import type {
   ButtonLayout, CaseDef, CaseResult, CharmId, CharmShape, Crosshair, CrosshairColor, GameMode,
   HudButtonId, HudLayout, Item, ModeDef, PassReward, Quality, Rarity, Side, Skin, WeaponId,
+  Slot,
 } from './types';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -168,6 +169,46 @@ function drawCrosshair(el: HTMLElement, c: Crosshair): void {
 }
 
 type SettingsTab = 'game' | 'video' | 'controls' | 'sound';
+type InventoryTab = 'weapons' | 'cases' | 'fragments' | 'charms';
+type PauseView = 'main' | 'settings' | 'side';
+
+const INVENTORY_TABS: Record<InventoryTab, string> = {
+  weapons: 'Оружие/Ножи', cases: 'Кейсы', fragments: 'Фрагменты', charms: 'Брелки',
+};
+
+/** порядок ячеек в закупке; названия, которых нет в WEAPONS, показываются неактивными */
+const BUY_GRID: Partial<Record<Slot, string[]>> = {
+  pistol: ['G22', 'USP', 'P350', 'Berettas', 'TEC-9'],
+  smg: ['MAC10', 'UMP45', 'MP5', 'MP7'],
+  rifle: ['FN FAL', 'FAMAS', 'VAL', 'M4', 'AKR'],
+  shotgun: ['FabM', 'SM1014', 'SPAS', 'M60'],
+  sniper: ['M40', 'Mallard', 'M110', 'AWM'],
+};
+
+/** общий силуэт класса для оружия, которого ещё нет в игре */
+const CLASS_SHAPES: Partial<Record<Slot, string>> = {
+  pistol: 'M28 10H74V20H56L52 23H46L42 37H30L35 20H28Z',
+  smg: 'M22 12H70V15H84V19H70V23H56V38H47V23H40L36 33H28L31 23H22Z',
+  rifle: 'M4 14H28V12H66V16H96V19H66V23H56L62 36L52 38L46 23H40L36 34H28L31 23H26L6 28Z',
+  shotgun: 'M4 18L28 13H62V15H94V19H62V21H88V25H62V23H40L36 32H28L32 23L8 31Z',
+  sniper: 'M4 16L28 14H64V17H98V20H64V23H44L40 31H32L34 24L6 30ZM30 6H62V11H30ZM38 11H42V14H38ZM52 11H56V14H52Z',
+};
+
+const whiteIcon = (weapon: WeaponId | undefined, slot: Slot): string => {
+  const path = weapon
+    ? `<path d="${SHAPES[weapon][2]}" fill="#b9b9b9" fill-rule="evenodd"/><path d="${SHAPES[weapon][0]}" fill="#e4e4e4"/>`
+    : `<path d="${CLASS_SHAPES[slot]}" fill="#e4e4e4"/>`;
+  return svg(path);
+};
+
+const PROMO_LOG = 'standvibe-promo-log';
+function promoLog(): Record<string, string> {
+  try {
+    return JSON.parse(localStorage.getItem(PROMO_LOG) ?? '{}') ?? {};
+  } catch {
+    return {};
+  }
+}
 
 /** положения по умолчанию для кнопок, которых ещё нет на экране (доли экрана) */
 const FALLBACK_SPOTS: Record<HudButtonId, [number, number]> = {
@@ -201,6 +242,8 @@ export class UI {
   private charmTarget = '';
   /** uid предмета, разбор которого ждёт подтверждения */
   private dismantleArmed = '';
+  private inventoryTab: InventoryTab = 'weapons';
+  private pauseView: PauseView = 'main';
   private passModal = modal('pass-modal');
   private modeScreen = modal('mode-screen');
   private picker = modal('sticker-modal');
@@ -210,9 +253,9 @@ export class UI {
   private caseModal = modal('case-modal');
   private charmModal = modal('charm-modal');
   private revealModal = modal('reveal-modal');
-  private pauseButton = document.createElement('button');
-  private pauseMenu = document.createElement('aside');
-  private editor = document.createElement('div');
+  private pauseButton = $<HTMLButtonElement>('btn-pause');
+  private pauseMenu = $('pause-menu');
+  private editor = $('layout-editor');
   private draft: HudLayout = {};
   private selected: HudButtonId = 'btn-fire';
   private originalStyles = new Map<HTMLElement, string>();
@@ -222,49 +265,42 @@ export class UI {
     private onStart: (mode: GameMode, side: Side) => void,
     private onSettings: () => void = () => {},
   ) {
-    this.buildLobbyExtras();
-    this.buildMatchExtras();
+    this.bindMatchMenu();
     this.bindTabs();
     this.bindActions();
     this.bindModals();
-    this.bindSettings();
+    this.bindSettings($('tab-settings'));
+    this.bindSettings(this.pauseMenu);
     this.fillFilters();
     this.renderSettings();
     eco.onChange(() => this.render());
     this.render();
   }
 
-  /** кнопки лобби, которых нет в разметке */
-  private buildLobbyExtras(): void {
-    $('hero-zone').insertAdjacentHTML('beforeend',
-      `<div id="side-switch">` + (['CT', 'T'] as Side[])
-        .map((id) => `<button data-side="${id}" style="--side:${SIDES[id].color}">${id}<small>${SIDES[id].name}</small></button>`)
-        .join('') + `</div>`);
-    document.querySelector('.daily')?.insertAdjacentHTML('beforeend',
-      `<button id="btn-levels">Награды за уровень<em id="level-badge" hidden></em></button>` +
-      `<button id="btn-promo">Промокод</button>`);
-  }
-
-  private buildMatchExtras(): void {
-    this.pauseButton.id = 'btn-pause';
-    this.pauseButton.textContent = 'II';
-    this.pauseButton.setAttribute('aria-label', 'Меню паузы');
-    this.pauseMenu.id = 'pause-menu';
-    this.editor.id = 'layout-editor';
-    this.pauseButton.hidden = this.pauseMenu.hidden = this.editor.hidden = true;
-    // вне #hud: там touchstart отменяет обычные нажатия
-    document.body.append(this.pauseButton, this.pauseMenu, this.editor);
-    // выход из матча теперь в меню паузы, но обработчик остаётся на старой кнопке
+  private bindMatchMenu(): void {
+    // выход из матча в меню, но обработчик main.ts остаётся на старой кнопке
     $('btn-exit').hidden = true;
-
     this.pauseButton.addEventListener('click', () => this.openPause());
     this.pauseMenu.addEventListener('click', (e) => {
-      const act = (e.target as HTMLElement).closest<HTMLElement>('[data-pause]')?.dataset.pause;
+      const el = (e.target as HTMLElement).closest<HTMLElement>('[data-pause], [data-switch]');
+      if (!el) return;
+      const side = el.dataset.switch as Side | undefined;
+      if (side) {
+        // смена команды начинает матч заново за новую сторону
+        this.closePause();
+        this.eco.setSide(side);
+        this.onStart(this.mode, side);
+        return;
+      }
+      const act = el.dataset.pause;
       if (act === 'resume') this.closePause();
       else if (act === 'layout') this.openEditor();
       else if (act === 'leave') {
         this.closePause();
         $('btn-exit').click();
+      } else {
+        this.pauseView = act as PauseView;
+        this.renderPause();
       }
     });
     this.bindEditor();
@@ -307,7 +343,19 @@ export class UI {
         this.passModal.hidden = false;
         return;
       }
-      const side = target.closest<HTMLElement>('[data-side]')?.dataset.side;
+      const tab = target.closest<HTMLElement>('[data-inv]')?.dataset.inv;
+      if (tab) {
+        this.inventoryTab = tab as InventoryTab;
+        this.dismantleArmed = '';
+        this.renderInventory();
+        return;
+      }
+      const level = target.closest<HTMLElement>('[data-level-claim]')?.dataset.levelClaim;
+      if (level) {
+        this.eco.claimLevel(Number(level));
+        return;
+      }
+      const side = target.closest<HTMLElement>('#side-switch [data-side]')?.dataset.side;
       if (side) {
         this.eco.setSide(side as Side);
         return;
@@ -428,7 +476,7 @@ export class UI {
     const mode = MODES.find((m) => m.id === this.mode)!;
     const bombs = this.mode === 'defuse' || this.mode === 'allies';
     this.sideScreen.innerHTML =
-      `<div class="box wide"><h2>Выберите команду</h2><p>${mode.name}: ${mode.hint}</p><div class="side-grid">` +
+      `<div class="box wide"><h2>ВЫБЕРИТЕ КОМАНДУ</h2><p>${mode.name}: ${mode.hint}</p><div class="side-grid">` +
       (['CT', 'T'] as Side[]).map((id) => {
         const side = SIDES[id];
         const task = bombs ? side.bombTask : this.mode === 'arms' ? 'пройдите всё оружие первым' : 'уничтожьте противников';
@@ -442,16 +490,28 @@ export class UI {
   // ---------- промокоды ----------
   private openPromo(): void {
     this.promoModal.innerHTML =
-      `<div class="box"><h2>Промокод</h2><form class="promo-form">` +
+      `<div class="box"><h2>Промокоды</h2><form class="promo-form">` +
       `<input name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Введите код" ` +
       `style="-webkit-user-select:text;user-select:text;font-size:16px">` +
       `<button type="submit">Активировать</button></form><p class="promo-msg" aria-live="polite"></p>` +
-      `<button data-close>Закрыть</button></div>`;
+      `<h3>Полученные награды</h3><ul class="promo-list"></ul><button data-close>Закрыть</button></div>`;
     this.promoModal.querySelector('form')!.addEventListener('submit', (e) => {
       e.preventDefault();
       void this.redeem();
     });
+    this.renderPromoList();
     this.promoModal.hidden = false;
+  }
+
+  private renderPromoList(): void {
+    const log = promoLog();
+    const list = this.promoModal.querySelector('.promo-list')!;
+    list.replaceChildren(...this.eco.data.promoUsed.map((id) => {
+      const li = document.createElement('li');
+      li.textContent = `${id.replace(/^DEV:/, '')}: ${log[id] ?? 'получено'}`;
+      return li;
+    }).reverse());
+    if (!list.childElementCount) list.textContent = 'Пока ничего не активировано';
   }
 
   private async redeem(): Promise<void> {
@@ -459,8 +519,20 @@ export class UI {
     const msg = this.promoModal.querySelector<HTMLElement>('.promo-msg')!;
     const result = await redeemCode(this.eco, input.value);
     const errors = { used: 'Этот код уже использован', unknown: 'Код не найден', empty: 'Введите код' };
-    msg.textContent = result.status === 'ok' ? `Получено: ${rewardLabel(result.reward)}` : errors[result.status];
-    if (result.status === 'ok') input.value = '';
+    if (result.status !== 'ok') {
+      msg.textContent = errors[result.status];
+      return;
+    }
+    const label = rewardLabel(result.reward);
+    msg.textContent = `Получено: ${label}`;
+    input.value = '';
+    const id = this.eco.data.promoUsed[this.eco.data.promoUsed.length - 1];
+    try {
+      localStorage.setItem(PROMO_LOG, JSON.stringify({ ...promoLog(), [id]: label }));
+    } catch {
+      // без хранилища список покажет только названия кодов
+    }
+    this.renderPromoList();
   }
 
   // ---------- награды за уровень ----------
@@ -588,7 +660,7 @@ export class UI {
     const s = this.eco.data.settings;
     const c = s.crosshair;
     const range = (key: string, label: string, min: number, max: number, step: number, value: number) =>
-      `<label class="set-row">${label} <b id="val-${key}">${value}</b>` +
+      `<label class="set-row">${label} <b>${value}</b>` +
       `<input data-set="${key}" type="range" min="${min}" max="${max}" step="${step}" value="${value}" style="touch-action:none"></label>`;
     const quality = (key: 'detail' | 'resolution', label: string) =>
       `<div class="set-row">${label}<div class="segment">` +
@@ -598,7 +670,7 @@ export class UI {
 
     const pages: Record<SettingsTab, [string, string]> = {
       game: ['ИГРА',
-        `<div id="cross-preview"><div id="cross-anchor"></div></div>` +
+        `<div class="cross-preview"><div class="cross-anchor"></div></div>` +
         `<div class="set-row">Цвет прицела<div class="colors">` +
         Object.entries(CROSSHAIR_COLORS).map(([id, hex]) =>
           `<button class="swatch-btn ${c.color === id ? 'active' : ''}" data-color="${id}" aria-label="${id}" style="background:${hex};width:32px;height:32px"></button>`).join('') +
@@ -611,35 +683,37 @@ export class UI {
         quality('detail', 'Детализация') + quality('resolution', 'Разрешение и дальность') +
         `<p>Текстуры карты меняются после перезапуска игры.</p>`],
       controls: ['УПРАВЛЕНИЕ', range('sensitivity', 'Чувствительность камеры', 0.2, 3, 0.1, s.sensitivity) +
-        `<div class="set-row">Расположение кнопок боя<button data-layout>Изменить</button></div>`],
+        `<div class="set-row">Расположение и размер кнопок<button data-layout>Изменить</button></div>`],
       sound: ['ЗВУК', range('volume', 'Громкость', 0, 1, 0.1, s.volume)],
     };
 
-    $('tab-settings').innerHTML =
+    const html =
       `<div class="set-tabs">` +
       (Object.keys(pages) as SettingsTab[])
         .map((id) => `<button data-page="${id}" class="${id === this.settingsTab ? 'active' : ''}">${pages[id][0]}</button>`)
         .join('') +
       `</div>${pages[this.settingsTab][1]}`;
+    $('tab-settings').innerHTML = html;
+    const inPause = this.pauseMenu.querySelector('.pause-settings');
+    if (inPause) inPause.innerHTML = html;
     this.applyCrosshair();
   }
 
-  private bindSettings(): void {
-    const tab = $('tab-settings');
-    tab.addEventListener('input', (e) => {
+  private bindSettings(root: HTMLElement): void {
+    root.addEventListener('input', (e) => {
       const input = e.target as HTMLInputElement;
       const key = input.dataset.set;
       if (!key) return;
       if (key === 'dot') this.eco.setSettings({ crosshair: { dot: input.checked } });
       else {
         const value = Number(input.value);
-        $(`val-${key}`).textContent = String(value);
+        input.closest('.set-row')!.querySelector('b')!.textContent = String(value);
         this.eco.setSettings(key === 'sensitivity' || key === 'volume' ? { [key]: value } : { crosshair: { [key]: value } });
       }
       this.applyCrosshair();
       this.onSettings();
     });
-    tab.addEventListener('click', (e) => {
+    root.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button');
       if (!btn) return;
       if (btn.hasAttribute('data-layout')) {
@@ -647,6 +721,7 @@ export class UI {
         return;
       }
       const { page, color, quality, value } = btn.dataset;
+      if (!page && !color && !quality) return;
       if (page) this.settingsTab = page as SettingsTab;
       if (color) this.eco.setSettings({ crosshair: { color: color as CrosshairColor } });
       if (quality) this.eco.setSettings({ [quality]: value as Quality });
@@ -660,8 +735,7 @@ export class UI {
     const game = $('crosshair');
     game.style.cssText = 'width:0;height:0;margin:0;background:none';
     drawCrosshair(game, c);
-    const preview = document.getElementById('cross-anchor');
-    if (preview) drawCrosshair(preview, c);
+    document.querySelectorAll<HTMLElement>('.cross-anchor').forEach((el) => drawCrosshair(el, c));
   }
 
   // ---------- лобби ----------
@@ -703,9 +777,7 @@ export class UI {
 
     document.querySelectorAll<HTMLElement>('#side-switch [data-side]').forEach((b) =>
       b.classList.toggle('active', b.dataset.side === d.side));
-    const levels = this.eco.pendingLevels().length;
-    $('level-badge').textContent = String(levels);
-    $('level-badge').hidden = !levels;
+    this.renderLevelBlock();
 
     this.renderCases();
     this.renderInventory();
@@ -714,6 +786,19 @@ export class UI {
     if (!this.levelModal.hidden) this.renderLevels();
     if (!this.caseModal.hidden) this.renderContents();
     if (!this.charmModal.hidden) this.renderCharms();
+  }
+
+  /** ближайшая награда за уровень прямо на главном экране */
+  private renderLevelBlock(): void {
+    const pending = this.eco.pendingLevels();
+    const level = pending[0] ?? this.eco.levelInfo().level + 1;
+    $('level-next').textContent = `Уровень ${level}: ${rewardLabel(levelReward(level))}`;
+    const claim = $<HTMLButtonElement>('level-claim');
+    claim.dataset.levelClaim = String(level);
+    claim.disabled = !pending.length;
+    claim.textContent = pending.length ? 'Забрать' : 'Ещё не открыт';
+    $('level-badge').textContent = String(pending.length);
+    $('level-badge').hidden = !pending.length;
   }
 
   private renderCases(): void {
@@ -746,7 +831,7 @@ export class UI {
     return `<div class="card" data-rarity="${r}" style="--r:${RARITY_COLORS[r]}"><b>${r}</b>` +
       `<small>${this.eco.data.fragments[r]} / ${CRAFT_COST} фрагментов</small>` +
       `<button data-act="buy-fragment" data-id="${r}" ${this.eco.canBuyFragments(r) ? '' : 'disabled'}>Купить 1 за ${FRAGMENT_PRICES[r]} Gold</button>` +
-      `<button data-act="craft" data-id="${r}" ${this.eco.canCraft(r) ? '' : 'disabled'}>Создать скин</button></div>`;
+      `<button data-act="craft" data-id="${r}" ${this.eco.canCraft(r) ? '' : 'disabled'}>Скрафтить</button></div>`;
   }
 
   private inventoryCard(item: Item): string {
@@ -769,28 +854,38 @@ export class UI {
   }
 
   private renderInventory(): void {
-    const items = [...this.eco.data.items].reverse();
-    const cases = CASES.filter((c) => this.eco.ownedCount(c.id) > 0);
-    const fragments = RARITIES.map((r) => this.fragmentCard(r)).join('');
-    const charms = (Object.keys(CHARMS) as CharmId[])
-      .filter((id) => this.eco.charmCount(id) > 0)
-      .map((id) => `<div class="card" style="--r:${RARITY_COLORS[CHARMS[id].rarity]}"><b>${CHARMS[id].name}</b>` +
-        `<small>Брелок × ${this.eco.charmCount(id)}</small>${charmIcon(id, 44)}</div>`)
+    const tabs = (Object.keys(INVENTORY_TABS) as InventoryTab[])
+      .map((id) => `<button data-inv="${id}" class="${id === this.inventoryTab ? 'active' : ''}">${INVENTORY_TABS[id]}</button>`)
       .join('');
+    const grid = (html: string) => `<div class="grid">${html}</div>`;
+    let body = '';
 
-    $('inventory').innerHTML =
-      (cases.length
-        ? `<h3 class="group">Кейсы</h3>` + cases.map((c) =>
-          `<div class="card"><b>${c.name}</b><small>× ${this.eco.ownedCount(c.id)}</small>${caseIcon(c)}` +
-          `<button data-act="open" data-id="${c.id}">Открыть</button>` +
-          `<button data-act="contents" data-id="${c.id}">Содержимое</button></div>`).join('')
-        : '') +
-      `<h3 class="group">Предметы</h3>` +
-      (items.length
-        ? items.map((i) => this.inventoryCard(i)).join('')
-        : '<p>Предметов пока нет. Откройте кейс или купите предмет на рынке.</p>') +
-      (charms ? `<h3 class="group">Брелки</h3>${charms}` : '') +
-      `<h3 class="group">Крафт из фрагментов</h3>${fragments}`;
+    if (this.inventoryTab === 'weapons') {
+      const items = [...this.eco.data.items].reverse();
+      const armed = items.filter((i) => getSkin(i.skinId)!.weapon);
+      const other = items.filter((i) => !getSkin(i.skinId)!.weapon);
+      body = armed.length
+        ? grid(armed.map((i) => this.inventoryCard(i)).join(''))
+        : '<p>Оружия пока нет. Откройте кейс или купите скин на рынке.</p>';
+      if (other.length) body += `<h3 class="group">Перчатки, агенты, стикеры</h3>` + grid(other.map((i) => this.inventoryCard(i)).join(''));
+    } else if (this.inventoryTab === 'cases') {
+      const owned = CASES.filter((c) => this.eco.ownedCount(c.id) > 0);
+      body = owned.length
+        ? grid(owned.map((c) =>
+          `<button class="card case-card" data-act="contents" data-id="${c.id}"><b>${c.name}</b>` +
+          `<small>× ${this.eco.ownedCount(c.id)}</small>${caseIcon(c)}<span>Посмотреть и открыть</span></button>`).join(''))
+        : '<p>Кейсов нет. Купите их в магазине.</p>';
+    } else if (this.inventoryTab === 'fragments') {
+      body = grid(RARITIES.map((r) => this.fragmentCard(r)).join(''));
+    } else {
+      body = grid((Object.keys(CHARMS) as CharmId[]).map((id) => {
+        const c = CHARMS[id];
+        return `<div class="card" style="--r:${RARITY_COLORS[c.rarity]}"><b>${c.name}</b><small>${c.rarity}</small>${charmIcon(id, 44)}` +
+          `<small>В коллекции: ${this.eco.charmCount(id)}</small>` +
+          `<button data-act="buy-charm" data-id="${id}" ${this.eco.data.gold < c.price ? 'disabled' : ''}>Купить за ${c.price} Gold</button></div>`;
+      }).join('')) + '<p>Чтобы повесить брелок, нажмите «Брелок» на оружии.</p>';
+    }
+    $('inventory').innerHTML = `<div class="inv-tabs">${tabs}</div>${body}`;
   }
 
   private renderMarket(): void {
@@ -873,22 +968,42 @@ export class UI {
   // ---------- меню паузы ----------
   private openPause(): void {
     this.paused = true;
+    this.pauseView = 'main';
     $('buy-menu').hidden = true;
+    this.renderPause();
+    this.pauseMenu.hidden = false;
+    // класс после кадра, чтобы сработал CSS-переход выезда
+    requestAnimationFrame(() => this.pauseMenu.classList.add('open'));
+  }
+
+  private renderPause(): void {
     const players = this.roster();
     const column = (side: Side) =>
       `<div class="team" style="--side:${SIDES[side].color}"><h3>${side === 'CT' ? 'Оборона (CT)' : 'Атака (T)'}</h3>` +
       players.filter((p) => p.side === side).map((p) =>
         `<div class="player ${p.you ? 'you' : ''} ${p.alive ? '' : 'dead'}"><b>${p.you ? $('nickname').textContent : p.name}</b>` +
         `<span>${p.kills}</span></div>`).join('') + `</div>`;
+    const titles: Record<PauseView, string> = { main: 'Меню паузы', settings: 'Настройки', side: 'Смена команды' };
+
+    let body: string;
+    if (this.pauseView === 'settings') {
+      body = `<button data-pause="layout">Редактор кнопок: расположение и размер</button><div class="pause-settings"></div>`;
+    } else if (this.pauseView === 'side') {
+      body = `<p>Матч начнётся заново, счёт обнулится.</p><div class="side-grid">` +
+        (['CT', 'T'] as Side[]).map((id) =>
+          `<button class="side-card" data-switch="${id}" style="--side:${SIDES[id].color}" ${this.eco.data.side === id ? 'disabled' : ''}>` +
+          `<b>${SIDES[id].name} (${id})</b></button>`).join('') + `</div>`;
+    } else {
+      body = `<div class="teams">${column('CT')}${column('T')}</div>`;
+    }
+
+    const footer = this.pauseView === 'main'
+      ? `<button data-pause="resume">Продолжить</button><button data-pause="settings">Настройки</button>` +
+        `<button data-pause="side">Смена команды</button><button data-pause="leave">Выйти в лобби</button>`
+      : `<button data-pause="main">Назад</button><button data-pause="resume">Продолжить</button>`;
     this.pauseMenu.innerHTML =
-      `<nav><button data-pause="resume" aria-label="Продолжить">←</button>` +
-      `<button data-pause="layout" aria-label="Кнопки управления">⚙</button></nav>` +
-      `<div class="pause-body scroll"><h2>Меню паузы</h2><div class="teams">${column('CT')}${column('T')}</div>` +
-      `<footer><button data-pause="resume">Продолжить</button><button data-pause="layout">Кнопки</button>` +
-      `<button data-pause="leave">Покинуть матч</button></footer></div>`;
-    this.pauseMenu.hidden = false;
-    // класс после кадра, чтобы сработал CSS-переход выезда
-    requestAnimationFrame(() => this.pauseMenu.classList.add('open'));
+      `<div class="pause-body scroll"><h2>${titles[this.pauseView]}</h2>${body}<footer>${footer}</footer></div>`;
+    if (this.pauseView === 'settings') this.renderSettings();
   }
 
   private closePause(): void {
@@ -1055,39 +1170,41 @@ export class UI {
     window.setTimeout(() => (el.style.opacity = '0'), 120);
   }
 
-  /** 5 колонок по классам оружия, слева свой персонаж и союзники */
+  /** 5 колонок по классам оружия, баланс слева вверху, союзники слева */
   toggleBuyMenu(money: number, onBuy: (w: WeaponId) => void, current?: WeaponId): void {
     const menu = $('buy-menu');
     menu.hidden = !menu.hidden;
     if (menu.hidden) return;
 
     const players = this.roster();
-    const you = players.find((p) => p.you);
-    const held = current ?? you?.weapon;
+    const held = current ?? players.find((p) => p.you)?.weapon;
     const free = money >= 99999; // режимы без экономики
-    const icon = (w: WeaponId) => weaponIcon(w, this.eco.equippedSkin(w)?.colors, this.eco.equippedItem(w)?.pattern);
     const armor = svg(`<path d="${ARMOR_ICON}" fill="currentColor"/>`, 'armor', '0 0 24 24', 24, 24);
     const mates = players.filter((p) => !p.you && p.side === this.eco.data.side).slice(0, 4);
-
     const slot = (name: string, weapon: WeaponId | undefined) =>
-      `<div class="buy-player"><b>${name}</b>${weapon ? icon(weapon) + armor : ''}</div>`;
+      `<div class="buy-player"><b>${name}</b>${weapon ? whiteIcon(weapon, WEAPONS[weapon].slot) + armor : ''}</div>`;
     const squad = slot($('nickname').textContent ?? '', held) +
       Array.from({ length: 4 }, (_, i) => slot(mates[i]?.name ?? '', mates[i]?.weapon)).join('');
 
-    const columns = BUY_COLUMNS.map((col) =>
-      `<section class="buy-col"><h3>${col.name}</h3><div class="buy-list scroll">` +
-      Object.values(WEAPONS)
-        .filter((w) => w.slot === col.slot)
-        .sort((a, b) => a.buyPrice - b.buyPrice)
-        .map((w) => `<button class="buy-item ${w.id === held ? 'active' : ''}" data-weapon="${w.id}" ${money < w.buyPrice ? 'disabled' : ''}>` +
-          `${icon(w.id)}<span>${w.name}</span>${free ? '' : `<small>$${w.buyPrice}</small>`}</button>`)
-        .join('') +
-      `</div></section>`).join('');
+    const guns = Object.values(WEAPONS).filter((w) => !w.melee);
+    const listed = Object.values(BUY_GRID).flat();
+    const columns = BUY_COLUMNS.map((col) => {
+      // сначала заданный порядок, затем остальное оружие этого класса из WEAPONS
+      const names = [...(BUY_GRID[col.slot] ?? []), ...guns.filter((w) => w.slot === col.slot && !listed.includes(w.name)).map((w) => w.name)];
+      const cells = names.map((name) => {
+        const w = guns.find((g) => g.name === name);
+        const note = !w ? 'скоро' : free ? '' : `$${w.buyPrice}`;
+        return `<button class="buy-item ${w && w.id === held ? 'active' : ''}" ${w ? `data-weapon="${w.id}"` : ''} ` +
+          `${!w || money < w.buyPrice ? 'disabled' : ''}>${whiteIcon(w?.id, col.slot)}<span>${name}</span><small>${note}</small></button>`;
+      }).join('');
+      return `<section class="buy-col"><h3>${col.name}</h3><div class="buy-list scroll">${cells}</div></section>`;
+    }).join('');
 
     menu.className = 'buy-menu';
     menu.innerHTML =
-      `<div class="buy-squad">${squad}</div><div class="buy-cols">${columns}</div>` +
-      `${free ? '' : `<b class="buy-money">$${money}</b>`}<button class="buy-close" aria-label="Закрыть">✕</button>`;
+      `<header class="buy-top"><b class="buy-money">${free ? 'Бесплатно' : `$${money}`}</b>` +
+      `<button class="buy-close" aria-label="Закрыть">✕</button></header>` +
+      `<div class="buy-squad">${squad}</div><div class="buy-cols">${columns}</div>`;
     // присваиваем, а не добавляем: меню открывают много раз
     menu.onclick = (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button');
