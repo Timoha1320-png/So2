@@ -5,7 +5,7 @@ import {
 import type { Economy } from './economy';
 import { redeemCode } from './dev';
 import {
-  BUY_COLUMNS, CHARMS, CRAFT_COST, CROSSHAIR_COLORS, DISMANTLE_YIELD, HUD_BUTTONS, KIND_LABELS,
+  BUY_COLUMNS, CHARMS, CRAFT_COST, CROSSHAIR_COLORS, DISMANTLE_YIELD, FRAGMENT_PRICES, HUD_BUTTONS, KIND_LABELS,
   LAYOUT_SCALE, MODES, RARITIES, RARITY_COLORS, SIDES, WEAPONS,
 } from './types';
 import type {
@@ -107,6 +107,9 @@ export function charmIcon(id: CharmId, size = 28): string {
 function itemArt(s: Skin, pattern?: number): string {
   const [a, b] = s.colors;
   if (s.weapon) return weaponIcon(s.weapon, s.colors, pattern);
+  if (s.fragment) {
+    return svg(`<path d="M46 2l18 12-6 24-20-6-4-18Z" fill="${a}" stroke="${b}" stroke-width="1.5"/><path d="M46 2l-2 20 14 16M44 22l-10-8" fill="none" stroke="${b}" opacity=".6"/>`);
+  }
   if (s.kind === 'gloves') {
     return svg(`<path d="M30 38V20L24 12l4-3 8 7V5h5v11h2V3h5v13h2V5h5v12h2V9h5v19l-6 10Z" fill="${a}" stroke="${b}"/><path d="M34 24h22M34 29h20" stroke="${b}" stroke-width="2"/>`);
   }
@@ -335,6 +338,7 @@ export class UI {
       case 'stick': this.openPicker(id); break;
       case 'dismantle': this.eco.dismantle(id); break;
       case 'craft': this.craft(id as Rarity); break;
+      case 'buy-fragment': this.eco.buyFragments(id as Rarity); break;
       case 'charm': this.openCharms(id); break;
       case 'buy-charm': this.eco.buyCharm(id as CharmId); break;
     }
@@ -713,7 +717,7 @@ export class UI {
   }
 
   private renderCases(): void {
-    const groups: [CaseDef['group'], string][] = [['case', 'Кейсы за Gold'], ['box', 'Боксы за Silver'], ['stickers', 'Стикер-паки']];
+    const groups: [CaseDef['group'], string][] = [['case', 'Кейсы за Gold'], ['box', 'Боксы за Silver'], ['stickers', 'Стикер-паки'], ['fragments', 'Фрагмент-кейс']];
     $('cases').innerHTML = groups.map(([group, name]) =>
       `<h3 class="group">${name}</h3>` +
       CASES.filter((c) => c.group === group).map((c) => {
@@ -727,6 +731,7 @@ export class UI {
           (owned ? `<small>В инвентаре: ${owned}</small>` : '') + `</div>`;
       }).join(''),
     ).join('') +
+      `<h3 class="group">Фрагменты поштучно</h3>` + RARITIES.map((r) => this.fragmentCard(r)).join('') +
       `<h3 class="group">Брелки</h3>` +
       (Object.keys(CHARMS) as CharmId[]).map((id) => {
         const c = CHARMS[id];
@@ -734,6 +739,14 @@ export class UI {
           `<button data-act="buy-charm" data-id="${id}" ${this.eco.data.gold < c.price ? 'disabled' : ''}>Купить за ${c.price} Gold</button>` +
           `<small>В коллекции: ${this.eco.charmCount(id)}</small></div>`;
       }).join('');
+  }
+
+  /** счётчик одной редкости: купить 1 штуку или создать скин */
+  private fragmentCard(r: Rarity): string {
+    return `<div class="card" data-rarity="${r}" style="--r:${RARITY_COLORS[r]}"><b>${r}</b>` +
+      `<small>${this.eco.data.fragments[r]} / ${CRAFT_COST} фрагментов</small>` +
+      `<button data-act="buy-fragment" data-id="${r}" ${this.eco.canBuyFragments(r) ? '' : 'disabled'}>Купить 1 за ${FRAGMENT_PRICES[r]} Gold</button>` +
+      `<button data-act="craft" data-id="${r}" ${this.eco.canCraft(r) ? '' : 'disabled'}>Создать скин</button></div>`;
   }
 
   private inventoryCard(item: Item): string {
@@ -758,11 +771,7 @@ export class UI {
   private renderInventory(): void {
     const items = [...this.eco.data.items].reverse();
     const cases = CASES.filter((c) => this.eco.ownedCount(c.id) > 0);
-    const fragments = RARITIES.map((r) => {
-      const n = this.eco.data.fragments[r];
-      return `<div class="card" data-rarity="${r}" style="--r:${RARITY_COLORS[r]}"><b>${r}</b><small>${n} / ${CRAFT_COST} фрагментов</small>` +
-        `<button data-act="craft" data-id="${r}" ${this.eco.canCraft(r) ? '' : 'disabled'}>Создать скин</button></div>`;
-    }).join('');
+    const fragments = RARITIES.map((r) => this.fragmentCard(r)).join('');
     const charms = (Object.keys(CHARMS) as CharmId[])
       .filter((id) => this.eco.charmCount(id) > 0)
       .map((id) => `<div class="card" style="--r:${RARITY_COLORS[CHARMS[id].rarity]}"><b>${CHARMS[id].name}</b>` +
