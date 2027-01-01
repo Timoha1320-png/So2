@@ -53,6 +53,12 @@ const SHAPES: Record<WeaponId, [string, string, string]> = {
   tec9: ['M22 12H66V22H22Z', 'M26 14H46V20H26Z', 'M66 14H88V20H66ZM52 22H60L62 38H53ZM28 22H36L32 36H24Z'],
   mac10: ['M24 10H70V23H24Z', 'M28 13H50V19H28Z', 'M70 14H82V19H70ZM42 23H52V39H42ZM8 12H24V15H12V24H8Z'],
   mallard: ['M2 18L26 14H58V23H30L6 31Z', 'M36 16H56V21H36Z', 'M58 14H96V18H58ZM58 20H88V23H58ZM64 19H78V27H64ZM32 23H39L36 33H29Z'],
+  p350: ['M28 10H74V20H28Z', 'M31 12H62V15H31Z', 'M32 20H60V24H46L42 37H29L35 24H32Z'],
+  ump45: ['M22 12H72V23H22Z', 'M30 14H60V18H30Z', 'M72 14H84V19H72ZM48 23H57V39H48ZM30 23H37L34 34H27ZM6 13H22V17H10V26H6Z'],
+  fabm: ['M3 17L28 13H58V22H32L8 31Z', 'M38 15H54V20H38Z', 'M58 13H95V18H58ZM58 19H88V24H58ZM62 24H78V28H62ZM34 22H41L38 33H31Z'],
+  spas: ['M14 13H62V23H14Z', 'M44 15H60V20H44Z', 'M62 13H96V18H62ZM62 20H86V26H62ZM30 23H37L34 35H27ZM4 10H14V13H8V25H4Z'],
+  m60: ['M4 15H24L28 12H70V23H28L22 27H6Z', 'M34 15H62V20H34Z', 'M70 16H99V19H70ZM42 23H58V35H42ZM30 23H37L34 34H27ZM82 19L78 32H81L85 19Z'],
+  m110: ['M3 15H22L26 13H68V23H30L6 28Z', 'M40 16H64V20H40Z', 'M68 16H99V19H68ZM34 6H60V11H34ZM40 11H43V13H40ZM52 11H55V13H52ZM46 23H55V33H46ZM30 23H37L34 34H27Z'],
   butterfly: ['M48 17H86L96 20L86 23H48Z', 'M52 19H84V21H52Z', 'M4 8L46 16V20L3 13ZM4 32L46 24V20L3 27ZM46 16H50V24H46Z'],
   karambit: ['M40 18Q66 2 90 24Q70 14 48 28Z', 'M50 17Q68 9 82 19Q66 14 52 22Z', 'M28 22L42 17L49 28L35 33ZM20 24a8 8 0 1 0 .1 0ZM20 28a4 4 0 1 1-.1 0Z'],
   m9: ['M38 16H78L96 18L84 26H38Z', 'M44 18H74V21H44Z', 'M8 17H34V25H8ZM34 11H39V30H34ZM4 16H8V26H4Z'],
@@ -419,6 +425,9 @@ export class UI {
       case 'contents': this.openContents(id); break;
       case 'equip': this.eco.equip(id); break;
       case 'sell': this.eco.sell(id); break;
+      case 'sell-case': this.eco.sellCase(id); break;
+      case 'sell-charm': this.eco.sellCharm(id as CharmId); break;
+      case 'sell-fragment': this.eco.sellFragment(id as Rarity); break;
       case 'buy': this.eco.buy(id); break;
       case 'stick': this.openPicker(id); break;
       case 'dismantle': this.eco.dismantle(id); break;
@@ -885,6 +894,7 @@ export class UI {
     return `<div class="card" data-rarity="${r}" style="--r:${RARITY_COLORS[r]}"><b>${r}</b>` +
       `<small>${this.eco.data.fragments[r]} / ${CRAFT_COST} фрагментов</small>` +
       (shop ? `<button data-act="buy-fragment" data-id="${r}" ${this.eco.canBuyFragments(r) ? '' : 'disabled'}>Купить 1 за ${FRAGMENT_PRICES[r]} Gold</button>` : '') +
+      (shop ? '' : `<button data-act="sell-fragment" data-id="${r}">Продать 1 за ${this.eco.fragmentSellValue(r)} Gold</button>`) +
       `<button data-act="craft" data-id="${r}" ${this.eco.canCraft(r) ? '' : 'disabled'}>Скрафтить</button></div>`;
   }
 
@@ -911,13 +921,15 @@ export class UI {
   private renderInventory(): void {
     const items = [...this.eco.data.items].reverse().map((i) => this.inventoryCard(i));
     const cases = CASES.filter((c) => this.eco.ownedCount(c.id) > 0).map((c) =>
-      `<button class="card case-card" data-act="contents" data-id="${c.id}"><b>${c.name}</b>` +
-      `<small>× ${this.eco.ownedCount(c.id)}</small>${caseIcon(c)}<span>Посмотреть и открыть</span></button>`);
+      `<div class="card"><b>${c.name}</b><small>× ${this.eco.ownedCount(c.id)}</small>${caseIcon(c)}` +
+      `<button data-act="contents" data-id="${c.id}">Посмотреть и открыть</button>` +
+      `<button data-act="sell-case" data-id="${c.id}">Продать за ${this.eco.caseSellValue(c.id)} Gold</button></div>`);
     const fragments = RARITIES.filter((r) => this.eco.data.fragments[r] > 0).map((r) => this.fragmentCard(r));
     const charms = (Object.keys(CHARMS) as CharmId[]).filter((id) => this.eco.charmCount(id) > 0).map((id) => {
       const c = CHARMS[id];
       return `<div class="card" style="--r:${RARITY_COLORS[c.rarity]}"><b>${c.name}</b><small>${c.rarity}</small>${charmIcon(id, 44)}` +
-        `<small>× ${this.eco.charmCount(id)}</small></div>`;
+        `<small>× ${this.eco.charmCount(id)}</small>` +
+        `<button data-act="sell-charm" data-id="${id}">Продать за ${this.eco.charmSellValue(id)} Gold</button></div>`;
     });
     const all = [...items, ...cases, ...fragments, ...charms];
     $('inventory').innerHTML = all.length
