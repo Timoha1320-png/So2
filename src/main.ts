@@ -125,6 +125,11 @@ let matchDeaths = 0;
 let jumpLag = 0;
 let landDip = 0;
 let aiming = false;
+/** граната в руке; запас — одна на жизнь или раунд */
+let holdingFlash = false;
+let hasFlash = true;
+/** игрок сейчас в прыжке: от нажатия «Прыжок» до приземления */
+let jumping = false;
 let drawTime = 0;
 let attackTime = 9;
 let attackCount = 0;
@@ -412,6 +417,21 @@ function buildFlash(size: number): THREE.Group {
   return g;
 }
 
+/** чёрный стартовый тактический нож: клинок, светлая кромка, гарда, насечки, навершие */
+function buildStarterKnife(body: THREE.Group): void {
+  const black = lambert(0x14161b);
+  const edge = lambert(0x565c68);
+  const grip = lambert(0x0a0b0e);
+  add(body, polygon([[0, -0.024], [0.2, -0.024], [0.285, 0.018], [0.2, 0.027], [0, 0.027]]), black);
+  add(body, polygon([[0.012, -0.027], [0.2, -0.027], [0.285, 0.018], [0.196, -0.017], [0.012, -0.017]]), edge).scale.x = 1.15;
+  add(body, box(0.004, 0.007, 0.14), edge, 0.007, 0.01, -0.09); // дол
+  add(body, box(0.004, 0.007, 0.14), edge, -0.007, 0.01, -0.09);
+  add(body, box(0.026, 0.085, 0.016), edge, 0, 0, 0.008);
+  add(body, box(0.03, 0.042, 0.13), grip, 0, 0, 0.08);
+  for (let i = 0; i < 5; i++) add(body, box(0.034, 0.046, 0.008), black, 0, 0, 0.038 + i * 0.022);
+  add(body, box(0.034, 0.05, 0.022), edge, 0, 0, 0.156);
+}
+
 function buildWeapon(id: WeaponId, stickers: string[] = []): Model {
   const group = new THREE.Group();
   /** всё оружие; у ножей потом переносится в узел вращения */
@@ -430,7 +450,8 @@ function buildWeapon(id: WeaponId, stickers: string[] = []): Model {
   const colors = skin?.colors ?? (melee ? ['#c9ced8', '#8a909c'] : ['#4a4f58', '#2b2f36']) as [string, string];
   const paint = skin ? patterned(colors, melee ? 5 : 1, item?.pattern, skin.style, skin.glow) : lambert(colors[0]);
 
-  switch (id) {
+  if (skin?.starter) buildStarterKnife(body);
+  else switch (id) {
     case 'butterfly':
       add(body, polygon([[0, -0.022], [0.2, -0.022], [0.27, 0.005], [0.2, 0.022], [0, 0.022]]), paint);
       for (const side of [-1, 1]) {
@@ -623,6 +644,16 @@ function buildViewModel(): void {
   viewModel.clear();
   const id = player.weapon;
   const w = WEAPONS[id];
+  if (holdingFlash) {
+    const group = buildSolar();
+    model = { group, handles: [], spins: [], mag: null, charm: null, slide: null, flash: null };
+    rightArm = buildArm();
+    leftArm = buildArm();
+    rightArm.position.set(0.01, -0.07, 0.06);
+    leftArm.position.set(-0.24, -0.5, 0.05);
+    viewModel.add(group, rightArm, leftArm);
+    return;
+  }
   model = buildWeapon(id, eco.equippedItem(id)?.stickers);
   rightArm = buildArm();
   leftArm = buildArm();
@@ -736,6 +767,7 @@ heroZone.addEventListener('touchmove', (e) => {
 const knifeButton = $('btn-knife');
 
 function setWeapon(id: WeaponId): void {
+  holdingFlash = false;
   player.weapon = id;
   reloading = 0;
   cooldown = 0.3;
@@ -763,13 +795,15 @@ function spawn(a: Actor): void {
   const bot = a === player ? null : (a as Bot);
   const at = spawnFor(map, bot ? bot.side : matchSide, bot ? bot.index : 2);
   if (mode === 'arms') a.weapon = armsWeapon(a);
-  if (bot) { bot.spawn(at); return; }
+  if (bot) { stunned.delete(bot); bot.spawn(at); return; }
   player.pos.copy(at);
   player.hp = 100;
   player.alive = true;
   yaw = lastYaw = matchSide === 'T' ? 0 : Math.PI;
   pitch = lastPitch = 0;
   vy = 0;
+  jumping = false;
+  hasFlash = true;
   jumpLag = landDip = 0;
   for (const w of Object.values(WEAPONS)) ammo[w.id] = { ammo: w.mag, reserve: w.reserve };
   setWeapon(player.weapon);
@@ -817,6 +851,7 @@ function startMatch(m: GameMode, side: Side): void {
   bomb.visible = false;
   planted = null;
   releaseAll();
+  clearGrenades();
   playing = true;
   ui.showMatch();
   hero.visible = false;
@@ -832,6 +867,7 @@ function startMatch(m: GameMode, side: Side): void {
 }
 
 function startRound(): void {
+  clearGrenades();
   round++;
   if (!player.alive) primary = startPistol();
   player.weapon = primary;
@@ -990,23 +1026,133 @@ function updateRounds(dt: number): void {
 
 // ---------- стрельба ----------
 const raycaster = new THREE.Raycaster();
+/** обратный луч: ищет дальнюю грань препятствия, чтобы измерить его толщину */
+const exitRay = new THREE.Raycaster();
+
+// ---------- граната Flash «Solar» ----------
+/** граната есть только у владельцев скина Solar; false — выдавать всем */
+const FLASH_NEEDS_SKIN = true;
+const FUSE = 1.6;
+const STUN = 3;
+const FLASH_RANGE = 18;
+
+function buildSolar(): THREE.Group {
+  const group = new THREE.Group();
+  const gold = new THREE.MeshLambertMaterial({ color: 0xd4a017, emissive: 0x4a3200 });
+  const light = new THREE.MeshLambertMaterial({ color: 0xfef3c7, emissive: 0x8a7a40 });
+  add(group, new THREE.CylinderGeometry(0.038, 0.038, 0.11, 14), gold);
+  for (const y of [-0.035, 0.035]) add(group, new THREE.CylinderGeometry(0.041, 0.041, 0.012, 14), light, 0, y);
+  add(group, new THREE.CylinderGeometry(0.018, 0.024, 0.03, 10), light, 0, 0.07);
+  add(group, box(0.012, 0.075, 0.018), gold, 0, 0.045, 0.043);
+  add(group, new THREE.TorusGeometry(0.018, 0.004, 6, 14), light, 0.024, 0.088);
+  return group;
+}
+
+const grenades: { mesh: THREE.Group; vel: THREE.Vector3; fuse: number }[] = [];
+const stunned = new Map<Bot, number>();
+let blind = 0;
+
+const flashButton = document.createElement('button');
+flashButton.id = 'btn-grenade';
+flashButton.className = 'act';
+flashButton.textContent = 'Solar';
+flashButton.hidden = true;
+flashButton.style.cssText = 'right:calc(100px + var(--sar));bottom:calc(185px + var(--sab));' +
+  'width:56px;height:56px;border-color:#facc15;color:#fde68a';
+const blindScreen = document.createElement('div');
+blindScreen.style.cssText = 'inset:0;pointer-events:none;background:#fffbeb;opacity:0';
+$('hud').prepend(blindScreen);
+$('hud').append(flashButton);
+
+const canFlash = (): boolean =>
+  hasFlash && mode !== 'arms' && (!FLASH_NEEDS_SKIN || eco.data.items.some((i) => i.skinId === 'grenade-solar'));
+
+function toggleFlash(): void {
+  if (holdingFlash) return setWeapon(player.weapon);
+  if (!canFlash()) return;
+  holdingFlash = true;
+  aiming = false;
+  reloading = 0;
+  inspectTime = -1;
+  flash = 0;
+  drawTime = 0;
+  buildViewModel();
+}
+
+function throwFlash(): void {
+  const dir = camera.getWorldDirection(new THREE.Vector3());
+  const mesh = buildSolar();
+  mesh.scale.setScalar(1.6);
+  mesh.position.copy(camera.position).addScaledVector(dir, 0.4);
+  scene.add(mesh);
+  const vel = dir.multiplyScalar(16);
+  vel.y += 3;
+  grenades.push({ mesh, vel, fuse: FUSE });
+  hasFlash = false;
+  setWeapon(player.weapon);
+  // палец остаётся на «Огонь»: не даём сразу начать стрелять
+  for (const [touch, role] of roles) if (role === 'fire') roles.set(touch, 'look');
+}
+
+function detonate(at: THREE.Vector3): void {
+  shotSound(1, 5000);
+  for (const b of bots) {
+    const head = b.pos.clone().setY(b.pos.y + 1.6);
+    if (b.alive && b.team !== player.team && head.distanceTo(at) < FLASH_RANGE && map.lineOfSight(at, head)) stunned.set(b, STUN);
+  }
+  const eyes = player.pos.clone().setY(player.pos.y + 1.6);
+  const to = at.clone().sub(eyes);
+  const facing = camera.getWorldDirection(new THREE.Vector3()).dot(to.clone().normalize());
+  if (player.alive && to.length() < FLASH_RANGE && facing > 0.3 && map.lineOfSight(eyes, at)) blind = 2;
+}
+
+function updateGrenades(dt: number): void {
+  blind = Math.max(0, blind - dt);
+  for (let i = grenades.length - 1; i >= 0; i--) {
+    const g = grenades[i];
+    g.vel.y -= 12 * dt;
+    const step = g.vel.clone().multiplyScalar(dt);
+    const length = step.length();
+    exitRay.set(g.mesh.position, step.clone().normalize());
+    exitRay.far = length + 0.08;
+    const wall = exitRay.intersectObject(map.group, true)[0];
+    if (wall?.face) {
+      const normal = wall.face.normal.clone().transformDirection(wall.object.matrixWorld);
+      g.vel.reflect(normal).multiplyScalar(0.45);
+    } else g.mesh.position.add(step);
+    g.mesh.rotation.x += dt * 9;
+    if ((g.fuse -= dt) > 0) continue;
+    detonate(g.mesh.position);
+    scene.remove(g.mesh);
+    dispose(g.mesh);
+    grenades.splice(i, 1);
+  }
+}
+
+function clearGrenades(): void {
+  grenades.forEach((g) => { scene.remove(g.mesh); dispose(g.mesh); });
+  grenades.length = 0;
+  stunned.clear();
+  blind = 0;
+}
+
+/** толщина препятствия, которую пуля ещё пробивает, в метрах карты */
+const WALLBANG_THICKNESS = 1.2;
 
 function reload(): void {
   const w = WEAPONS[player.weapon];
   const a = ammo[player.weapon];
-  if (w.melee || reloading > 0 || a.ammo >= w.mag || a.reserve <= 0) return;
+  if (holdingFlash || w.melee || reloading > 0 || a.ammo >= w.mag || a.reserve <= 0) return;
   reloading = w.reload;
   aiming = false;
   inspectTime = -1;
 }
 
-/** насколько далеко за препятствием пуля ещё достаёт врага, в метрах карты */
-const WALLBANG_DEPTH = 1.2;
-
 function shoot(): void {
   const w = WEAPONS[player.weapon];
   const a = ammo[player.weapon];
   if (cooldown > 0 || reloading > 0 || freeze > 0) return;
+  if (holdingFlash) return throwFlash();
   if (!w.melee) {
     if (a.ammo <= 0) { reload(); return; }
     a.ammo--;
@@ -1022,7 +1168,7 @@ function shoot(): void {
   charmSwing.vx += 3;
 
   const spread = w.spread * (aiming ? 0.3 : w.slot === 'sniper' ? 12 : 1);
-  const jump = player.pos.y > map.groundHeight(player.pos, 0.35) + 0.05;
+  const jump = jumping;
   const noscope = w.slot === 'sniper' && !aiming;
   camera.updateMatrixWorld();
   raycaster.far = w.range;
@@ -1038,13 +1184,18 @@ function shoot(): void {
       return o?.userData.bot as Bot | undefined;
     };
     let hit = hits[0];
-    // прострел: враг не дальше WALLBANG_DEPTH за точкой попадания в препятствие
+    // прострел: враг за препятствием, толщина которого не больше WALLBANG_THICKNESS
     let wallbang = false;
     if (hit && !w.melee && !botOf(hit.object)) {
       const behind = hits.find((h) => botOf(h.object));
-      if (behind && behind.distance - hit.distance <= WALLBANG_DEPTH) {
-        hit = behind;
-        wallbang = true;
+      if (behind) {
+        exitRay.set(behind.point, raycaster.ray.direction.clone().negate());
+        exitRay.far = behind.distance;
+        const exit = exitRay.intersectObject(map.group, true)[0];
+        if (exit && behind.distance - exit.distance - hit.distance <= WALLBANG_THICKNESS) {
+          hit = behind;
+          wallbang = true;
+        }
       }
     }
     if (!w.melee) {
@@ -1078,13 +1229,17 @@ function releaseAll(): void {
 function onButton(id: string): void {
   if (id === 'btn-fire' || id === 'btn-fire-left') firePressed = true;
   if (!player.alive) return;
-  if (id === 'btn-jump' && freeze <= 0 && player.pos.y <= map.groundHeight(player.pos, 0.35) + 0.01) vy = 6.2;
+  if (id === 'btn-jump' && freeze <= 0 && player.pos.y <= map.groundHeight(player.pos, 0.35) + 0.01) {
+    vy = 6.2;
+    jumping = true;
+  }
+  if (id === 'btn-grenade') toggleFlash();
   if (id === 'btn-reload') reload();
-  if (id === 'btn-aim' && WEAPONS[player.weapon].zoomFov && reloading <= 0) {
+  if (id === 'btn-aim' && !holdingFlash && WEAPONS[player.weapon].zoomFov && reloading <= 0) {
     aiming = !aiming;
     inspectTime = -1;
   }
-  if (id === 'btn-inspect' && reloading <= 0 && !aiming) inspectTime = 0;
+  if (id === 'btn-inspect' && !holdingFlash && reloading <= 0 && !aiming) inspectTime = 0;
   if (id === 'btn-knife' && mode !== 'arms') setWeapon(WEAPONS[player.weapon].melee ? primary : eco.data.knife);
 }
 
@@ -1208,6 +1363,7 @@ function updatePlayer(dt: number): void {
     if (vy < -3) landDip = Math.min(1, -vy / 7);
     player.pos.y = ground;
     vy = 0;
+    jumping = false;
   }
 
   if (reloading > 0) {
@@ -1245,12 +1401,22 @@ function update(dt: number): void {
 
   updatePlayer(dt);
   firePressed = false;
-  if (freeze <= 0) for (const b of bots) b.update(dt, world);
+  updateGrenades(dt);
+  if (freeze <= 0) {
+    for (const b of bots) {
+      // ослеплённый бот стоит и не стреляет
+      const left = stunned.get(b) ?? 0;
+      if (left > 0) stunned.set(b, left - dt);
+      else b.update(dt, world);
+    }
+  }
   if (!playing) return;
 
   $('btn-use').hidden = !canUse(player);
   $('btn-use').textContent = planted ? 'Разминировать' : 'Установить';
   $('btn-aim').classList.toggle('on', aiming);
+  flashButton.hidden = !player.alive || !canFlash();
+  flashButton.classList.toggle('on', holdingFlash);
 
   ui.updateHud({
     hp: player.hp,
@@ -1453,9 +1619,12 @@ function animateViewModel(dt: number): void {
   const dip = Math.sin(landDip * Math.PI);
   pose.pos.y += (jumpLag - dip * 0.045) * calm;
   pose.rot.x += (jumpLag * 1.5 - dip * 0.06) * calm;
-  rightArm.position.y = player.weapon === 'daggers' ? -0.06 : -0.07;
+  if (!holdingFlash) rightArm.position.y = player.weapon === 'daggers' ? -0.06 : -0.07;
 
-  if (WEAPONS[player.weapon].melee) {
+  if (holdingFlash) {
+    // замах при доставании
+    pose.pos.y -= 0.2 * (1 - clamp01(drawTime / 0.3));
+  } else if (WEAPONS[player.weapon].melee) {
     if (player.weapon !== 'daggers') rightArm.position.set(0.01, -0.07, 0.1);
     animateKnife(model, pose);
   } else {
@@ -1508,6 +1677,7 @@ renderer.setAnimationLoop(() => {
   }
   if (camera.fov !== fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
   $('scope').hidden = !scoped;
+  blindScreen.style.opacity = String(playing ? Math.min(1, blind) : 0);
   if (inMatch && !paused) animateViewModel(dt);
 
   renderer.clear();
