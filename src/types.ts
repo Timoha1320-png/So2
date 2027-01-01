@@ -5,8 +5,11 @@ export type GameMode = 'tdm' | 'defuse' | 'duel' | 'arms' | 'allies';
 
 export type GunId =
   | 'akr' | 'akr12' | 'm4' | 'm4a1' | 'm16' | 'val' | 'awm'
-  | 'deagle' | 'fiveseven' | 'usp' | 'g22' | 'tec9' | 'mac10' | 'mallard';
-export type KnifeId = 'butterfly' | 'karambit' | 'm9' | 'sting' | 'daggers' | 'jkommando' | 'mantis';
+  | 'deagle' | 'fiveseven' | 'usp' | 'g22' | 'tec9' | 'mac10' | 'mallard'
+  | 'famas' | 'mp7' | 'mp5' | 'sm1014' | 'm40' | 'fnfal';
+export type KnifeId =
+  | 'butterfly' | 'karambit' | 'm9' | 'sting' | 'daggers' | 'jkommando' | 'mantis'
+  | 'kunai' | 'tanto' | 'kukri' | 'stiletto';
 export type WeaponId = GunId | KnifeId;
 export type Slot = 'rifle' | 'sniper' | 'pistol' | 'smg' | 'shotgun' | 'knife';
 
@@ -78,6 +81,12 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
   tec9: gun('tec9', 'TEC-9', 'pistol', false, 28, 0.12, 24, 96, 2.1, 0.024, 0.016, 50, 0, 500),
   mac10: gun('mac10', 'MAC10', 'smg', true, 24, 0.07, 30, 120, 2.0, 0.035, 0.009, 45, 0, 1050),
   mallard: gun('mallard', 'Mallard', 'shotgun', false, 17, 0.9, 7, 28, 3.0, 0.07, 0.05, 30, 0, 1800, 8),
+  famas: gun('famas', 'FAMAS', 'rifle', true, 28, 0.08, 25, 90, 2.3, 0.017, 0.01, 85, 52, 2050),
+  fnfal: gun('fnfal', 'FN FAL', 'rifle', false, 44, 0.18, 20, 80, 2.5, 0.01, 0.022, 110, 45, 2800),
+  mp7: gun('mp7', 'MP7', 'smg', true, 23, 0.07, 30, 120, 2.1, 0.025, 0.007, 50, 0, 1500),
+  mp5: gun('mp5', 'MP5', 'smg', true, 25, 0.08, 30, 120, 2.0, 0.022, 0.007, 50, 0, 1400),
+  sm1014: gun('sm1014', 'SM1014', 'shotgun', false, 16, 0.35, 7, 32, 2.8, 0.075, 0.04, 30, 0, 2000, 8),
+  m40: gun('m40', 'M40', 'sniper', false, 90, 1.1, 5, 30, 2.8, 0.002, 0.045, 150, 25, 1700),
   butterfly: knife('butterfly', 'Бабочка'),
   karambit: knife('karambit', 'Керамбит'),
   m9: knife('m9', 'Штык M9'),
@@ -85,6 +94,17 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
   daggers: knife('daggers', 'Dual Daggers'),
   jkommando: knife('jkommando', 'jKommando'),
   mantis: knife('mantis', 'Mantis'),
+  kunai: knife('kunai', 'Kunai'),
+  tanto: knife('tanto', 'Tanto'),
+  kukri: knife('kukri', 'Kukri'),
+  stiletto: knife('stiletto', 'Stiletto'),
+};
+
+/** чьё это оружие: для тематических кейсов; без записи — общее */
+export const WEAPON_SIDES: Partial<Record<GunId, Side>> = {
+  m4: 'CT', m4a1: 'CT', m16: 'CT', famas: 'CT', usp: 'CT', fiveseven: 'CT', mp7: 'CT', mp5: 'CT',
+  sm1014: 'CT', awm: 'CT', m40: 'CT',
+  akr: 'T', akr12: 'T', val: 'T', fnfal: 'T', g22: 'T', tec9: 'T', mac10: 'T',
 };
 
 export const ARMS_ORDER: WeaponId[] = ['g22', 'deagle', 'mallard', 'mac10', 'm4', 'akr', 'awm', 'karambit'];
@@ -110,13 +130,34 @@ export const MODES: ModeDef[] = [
   { id: 'allies', name: 'Союзники', hint: '2×2 с бомбой', allies: 2, enemies: 2, colors: ['#4b2a8f', '#c49bff'] },
 ];
 
+/** стиль узора: как раскрашивать модель и иконку */
+export type PatternStyle = 'solid' | 'gradient' | 'neon' | 'dragon' | 'carbon' | 'gold';
+export const PATTERN_STYLE_LABELS: Record<PatternStyle, string> = {
+  solid: 'Матовый', gradient: 'Градиент', neon: 'Неон', dragon: 'Дракон', carbon: 'Карбон', gold: 'Золото',
+};
+
+export type GloveModel = 'stream' | 'artificer' | 'dragonglass' | 'mimicry' | 'firmgrip' | 'lincoln';
+export const GLOVE_NAMES: Record<GloveModel, string> = {
+  stream: 'Stream', artificer: 'Artificer', dragonglass: 'Dragon Glass',
+  mimicry: 'Mimicry', firmgrip: 'Firm Grip', lincoln: 'Lincoln',
+};
+
 export interface Skin {
   id: string;
   kind: ItemKind;
   name: string;
   rarity: Rarity;
-  /** основной цвет и цвет узора */
+  /** основной цвет и акцент */
   colors: [string, string];
+  /** третий цвет: блики, свечение, прожилки */
+  glow?: string;
+  style?: PatternStyle;
+  /** паттерн 000–999 есть только у таких скинов */
+  hasPattern?: boolean;
+  /** только для перчаток */
+  glove?: GloveModel;
+  /** это не скин, а кейс, выпавший из другого кейса */
+  caseId?: string;
   /** только для оружия и ножей */
   weapon?: WeaponId;
   /** только для агентов */
@@ -132,13 +173,22 @@ export interface Skin {
 export interface Item {
   uid: string;
   skinId: string;
-  /** id стикеров на оружии, максимум 4 */
-  stickers?: string[];
-  /** паттерн 0–999: смещение и поворот узора */
+  /** id стикеров на оружии, не больше MAX_STICKER_SLOTS */
+  stickers: string[];
+  /** паттерн 0–999: смещение и поворот узора; только при Skin.hasPattern */
   pattern?: number;
-  /** брелок на оружии */
+  /** брелок на оружии, один */
   charm?: CharmId;
+  /** StatTrak: считает убийства этим предметом */
+  stattrak?: boolean;
+  /** счётчик StatTrak, есть только вместе со stattrak */
+  kills?: number;
 }
+
+export const MAX_STICKER_SLOTS = 4;
+export const STATTRAK_CHANCE = 0.2;
+/** на чём бывает StatTrak */
+export const STATTRAK_KINDS: ItemKind[] = ['weapon', 'knife'];
 
 export interface CaseDef {
   id: string;
@@ -149,6 +199,12 @@ export interface CaseDef {
   /** веса в порядке RARITIES */
   weights: number[];
   pool: ItemKind[];
+  /** точный список скинов; если задан, pool не используется */
+  skins?: string[];
+  /** кейсы и боксы, которые тоже могут выпасть (Gift Box) */
+  cases?: string[];
+  /** тематический кейс стороны */
+  side?: Side;
   colors: [string, string];
 }
 
@@ -222,6 +278,20 @@ export const DETAIL_PRESETS: Record<Quality, { textureSize: number; effects: boo
   high: { textureSize: 128, effects: true },
 };
 
+export interface PlayerStats {
+  kills: number;
+  deaths: number;
+  matches: number;
+  wins: number;
+  losses: number;
+  /** убийства по каждому оружию и ножу */
+  weaponKills: Partial<Record<WeaponId, number>>;
+}
+export const emptyStats = (): PlayerStats =>
+  ({ kills: 0, deaths: 0, matches: 0, wins: 0, losses: 0, weaponKills: {} });
+/** K/D; без смертей равен числу убийств */
+export const kdRatio = (s: PlayerStats): number => s.kills / Math.max(1, s.deaths);
+
 export interface SaveData {
   version: 1;
   gold: number;
@@ -253,6 +323,7 @@ export interface SaveData {
   fragments: Record<Rarity, number>;
   pendingFragments: Partial<Record<Rarity, number>>;
   settings: Settings;
+  stats: PlayerStats;
 }
 
 // ---------- стороны ----------
@@ -285,6 +356,7 @@ export type KnifeAnim = 'flip' | 'ring' | 'dual' | 'toss';
 export const KNIFE_ANIMS: Record<KnifeId, KnifeAnim> = {
   butterfly: 'flip', karambit: 'ring', daggers: 'dual',
   m9: 'toss', sting: 'toss', mantis: 'toss', jkommando: 'toss',
+  kunai: 'ring', tanto: 'toss', kukri: 'toss', stiletto: 'toss',
 };
 /** длительность в секундах */
 export const ANIM_TIME = { draw: 0.6, attack: 0.4, inspect: 3.2 } as const;
@@ -330,6 +402,8 @@ export interface Reward {
   skinId?: string;
   charmId?: CharmId;
   fragments?: Partial<Record<Rarity, number>>;
+  /** обнулить баланс Gold (промокод ZEROGOLD) */
+  resetGold?: boolean;
 }
 
 export type PromoResult =
