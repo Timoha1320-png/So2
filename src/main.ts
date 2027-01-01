@@ -10,7 +10,7 @@ import {
   ANIM_TIME, ARMS_ORDER, CHARMS, DETAIL_PRESETS, KILLS_PER_LEVEL, KNIFE_ANIMS, MODES, RESOLUTION_PRESETS, SIDES,
   TDM_TARGET, WEAPONS, otherSide,
 } from './types';
-import type { CharmId, GameMode, GunId, KnifeId, Side, Team, WeaponId } from './types';
+import type { CharmId, GameMode, GunId, KnifeId, PatternStyle, Side, Team, WeaponId } from './types';
 import { initDevMenu } from './dev';
 import { UI } from './ui';
 
@@ -119,6 +119,8 @@ let reloading = 0;
 let recoil = 0;
 /** сколько ещё горит вспышка, секунды */
 let flash = 0;
+/** смерти игрока за матч: в статистику идут вместе с убийствами */
+let matchDeaths = 0;
 /** инерция оружия в прыжке и просадка при приземлении */
 let jumpLag = 0;
 let landDip = 0;
@@ -170,8 +172,10 @@ function tracer(from: THREE.Vector3, to: THREE.Vector3): void {
 // ---------- модели оружия ----------
 const lambert = (color: THREE.ColorRepresentation) => new THREE.MeshLambertMaterial({ color });
 
-/** диагональный узор; pattern сдвигает и поворачивает его так же, как на иконке */
-function patterned([a, b]: [string, string], repeat = 1, pattern?: number): THREE.MeshLambertMaterial {
+/** узор по стилю скина; pattern сдвигает и поворачивает его так же, как на иконке */
+function patterned(
+  [a, b]: [string, string], repeat = 1, pattern?: number, style?: PatternStyle, glow = b,
+): THREE.MeshLambertMaterial {
   const size = DETAIL_PRESETS[eco.data.settings.detail].textureSize;
   const c = document.createElement('canvas');
   c.width = c.height = size;
@@ -179,13 +183,53 @@ function patterned([a, b]: [string, string], repeat = 1, pattern?: number): THRE
   g.scale(size / 64, size / 64);
   g.fillStyle = a;
   g.fillRect(0, 0, 64, 64);
-  g.strokeStyle = b;
-  g.lineWidth = 9;
-  for (let x = -96; x <= 96; x += 32) {
+  const line = (color: string, width: number, points: number[]) => {
+    g.strokeStyle = color;
+    g.lineWidth = width;
     g.beginPath();
-    g.moveTo(x - 8, -8);
-    g.lineTo(x + 72, 72);
+    g.moveTo(points[0], points[1]);
+    for (let i = 2; i < points.length; i += 2) g.lineTo(points[i], points[i + 1]);
     g.stroke();
+  };
+  if (style === 'gradient' || style === 'gold') {
+    // края совпадают, поэтому при повторе нет шва
+    const stops = style === 'gold' ? [a, glow, b, a, b, glow, a] : [a, b, glow, b, a];
+    const fill = g.createLinearGradient(0, 0, 64, 64);
+    stops.forEach((color, i) => fill.addColorStop(i / (stops.length - 1), color));
+    g.fillStyle = fill;
+    g.fillRect(0, 0, 64, 64);
+    if (style === 'gold') for (let x = -64; x < 64; x += 16) line('rgba(255,255,255,.35)', 1.5, [x, 0, x + 64, 64]);
+  } else if (style === 'neon') {
+    for (let y = 8; y < 64; y += 32) {
+      line(b, 5, [0, y + 12, 16, y, 32, y + 12, 48, y, 64, y + 12]);
+      line(glow, 2, [0, y + 20, 64, y + 20]);
+    }
+  } else if (style === 'dragon') {
+    g.strokeStyle = b;
+    g.lineWidth = 3;
+    for (let row = 0; row <= 5; row++) {
+      for (let x = row % 2 ? 0 : 8; x <= 64; x += 16) {
+        g.beginPath();
+        g.arc(x, row * 13, 8, 0, Math.PI);
+        g.stroke();
+        g.fillStyle = glow;
+        g.fillRect(x - 1.5, row * 13 + 2, 3, 3);
+      }
+    }
+    line(glow, 3, [0, 32, 14, 20, 30, 40, 46, 24, 64, 32]);
+  } else if (style === 'carbon') {
+    for (let y = 0; y < 64; y += 8) {
+      for (let x = 0; x < 64; x += 8) {
+        g.fillStyle = (x + y) % 16 ? b : 'rgba(0,0,0,.25)';
+        g.fillRect(x, y, 7, 7);
+      }
+    }
+    line(glow, 3, [0, 48, 64, 48]);
+  } else if (style !== 'solid') {
+    for (let x = -96; x <= 96; x += 32) line(b, 9, [x - 8, -8, x + 72, 72]);
+  } else {
+    line(b, 10, [0, 44, 64, 44]);
+    line(glow, 3, [0, 55, 64, 55]);
   }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -197,7 +241,13 @@ function patterned([a, b]: [string, string], repeat = 1, pattern?: number): THRE
     tex.rotation = t.rotation;
     tex.offset.set(t.offsetX, t.offsetY);
   }
-  return new THREE.MeshLambertMaterial({ map: tex });
+  const material = new THREE.MeshLambertMaterial({ map: tex });
+  if (style === 'neon') {
+    material.emissive.set(0xffffff);
+    material.emissiveMap = tex;
+    material.emissiveIntensity = 0.3;
+  }
+  return material;
 }
 
 function add(
@@ -259,11 +309,17 @@ const GUNS: Record<GunId, [number, number, [number, number, number] | null, bool
   tec9: [0.34, 0.12, [0.05, 0.15, 0], false, false],
   mac10: [0.3, 0.08, [0.05, 0.2, 0], false, false],
   mallard: [0.5, 0.38, null, true, false],
+  famas: [0.52, 0.22, [0.07, 0.13, 0.1], true, true],
+  fnfal: [0.58, 0.42, [0.08, 0.13, 0.1], true, false],
+  mp7: [0.26, 0.08, [0.045, 0.19, 0], true, false],
+  mp5: [0.34, 0.12, [0.055, 0.17, 0.35], true, false],
+  sm1014: [0.52, 0.36, null, true, false],
+  m40: [0.66, 0.48, [0.08, 0.06, 0], true, true],
 };
 
 /** точка, вокруг которой крутится нож (в координатах модели) */
 const PIVOTS: Partial<Record<KnifeId, [number, number, number]>> = {
-  karambit: [0, -0.035, 0.17], mantis: [0, -0.035, 0.165], butterfly: [0, 0, 0],
+  karambit: [0, -0.035, 0.17], mantis: [0, -0.035, 0.165], butterfly: [0, 0, 0], kunai: [0, 0, 0.16],
 };
 
 function flatShape(draw: (s: THREE.Shape) => void, depth = 0.012): THREE.ExtrudeGeometry {
@@ -372,7 +428,7 @@ function buildWeapon(id: WeaponId, stickers: string[] = []): Model {
   const skin = eco.equippedSkin(id);
   const item = eco.equippedItem(id);
   const colors = skin?.colors ?? (melee ? ['#c9ced8', '#8a909c'] : ['#4a4f58', '#2b2f36']) as [string, string];
-  const paint = skin ? patterned(colors, melee ? 5 : 1, item?.pattern) : lambert(colors[0]);
+  const paint = skin ? patterned(colors, melee ? 5 : 1, item?.pattern, skin.style, skin.glow) : lambert(colors[0]);
 
   switch (id) {
     case 'butterfly':
@@ -438,13 +494,42 @@ function buildWeapon(id: WeaponId, stickers: string[] = []): Model {
       add(body, box(0.03, 0.045, 0.14), dark, 0, -0.012, 0.07, 0.15);
       add(body, new THREE.TorusGeometry(0.028, 0.009, 8, 18), paint, 0, -0.035, 0.165).rotation.y = Math.PI / 2;
       break;
+    case 'kunai':
+      add(body, polygon([[0, -0.012], [0.06, -0.038], [0.25, 0], [0.06, 0.038], [0, 0.012]]), paint);
+      add(body, new THREE.CylinderGeometry(0.016, 0.016, 0.12, 8), dark, 0, 0, 0.065, Math.PI / 2);
+      add(body, new THREE.CylinderGeometry(0.018, 0.018, 0.035, 8), paint, 0, 0, 0.07, Math.PI / 2);
+      add(body, new THREE.TorusGeometry(0.03, 0.008, 8, 20), steel, 0, 0, 0.16).rotation.y = Math.PI / 2;
+      break;
+    case 'tanto':
+      add(body, polygon([[0, -0.022], [0.24, -0.022], [0.3, 0.024], [0, 0.022]]), paint);
+      add(body, new THREE.CylinderGeometry(0.038, 0.038, 0.012, 12), steel, 0, 0, 0.005, Math.PI / 2);
+      add(body, box(0.028, 0.042, 0.16), dark, 0, 0, 0.09);
+      add(body, box(0.032, 0.046, 0.03), paint, 0, 0, 0.155);
+      break;
+    case 'kukri':
+      add(body, blade((s) => {
+        s.moveTo(0, 0.018);
+        s.quadraticCurveTo(0.1, 0.055, 0.19, 0.035);
+        s.quadraticCurveTo(0.28, 0.01, 0.31, -0.085);
+        s.quadraticCurveTo(0.23, -0.045, 0.12, -0.046);
+        s.quadraticCurveTo(0.05, -0.04, 0, -0.02);
+      }), paint);
+      add(body, box(0.03, 0.044, 0.14), dark, 0, -0.005, 0.07, 0.1);
+      add(body, box(0.036, 0.056, 0.022), steel, 0, -0.012, 0.145, 0.1);
+      break;
+    case 'stiletto':
+      add(body, polygon([[0, -0.013], [0.28, -0.004], [0.33, 0], [0.28, 0.004], [0, 0.013]]), paint);
+      add(body, box(0.02, 0.085, 0.012), steel);
+      add(body, new THREE.CylinderGeometry(0.015, 0.018, 0.14, 8), dark, 0, 0, 0.075, Math.PI / 2);
+      add(body, new THREE.CylinderGeometry(0.019, 0.019, 0.03, 8), paint, 0, 0, 0.14, Math.PI / 2);
+      break;
     default: {
       const [len, barrel, magazine, stock, scope] = GUNS[id as GunId];
       const front = -len + 0.1;
       add(body, box(0.075, 0.095, len), paint, 0, 0, -len / 2 + 0.1);
       add(body, box(0.035, 0.035, barrel), dark, 0, 0.02, front - barrel / 2);
       add(body, box(0.05, 0.13, 0.065), dark, 0, -0.095, 0.06, -0.25); // рукоять
-      if (id !== 'mallard') {
+      if (WEAPONS[id].slot !== 'shotgun') {
         mag = new THREE.Group();
         if (magazine) {
           add(mag, box(0.05, magazine[1], magazine[0]), id === 'akr' ? paint : dark, 0, -0.05 - magazine[1] / 2, -0.11, magazine[2]);
@@ -466,13 +551,13 @@ function buildWeapon(id: WeaponId, stickers: string[] = []): Model {
       }
       body.add(slide);
       const tip = id === 'val' ? front - 0.32 : front - barrel;
-      muzzle = buildFlash(id === 'val' || id === 'usp' ? 0.5 : id === 'mallard' || id === 'awm' ? 1.4 : 1);
+      muzzle = buildFlash(id === 'val' || id === 'usp' ? 0.5 : ['shotgun', 'sniper'].includes(WEAPONS[id].slot) ? 1.4 : 1);
       muzzle.position.set(0, 0.02, tip - 0.01);
       body.add(muzzle);
       if (stock) add(body, box(0.065, 0.085, 0.19), paint, 0, -0.025, 0.19);
       if (scope) add(body, box(0.045, 0.05, 0.2), dark, 0, 0.085, -0.1);
       if (id === 'val') add(body, box(0.065, 0.065, 0.3), dark, 0, 0.02, front - 0.17);
-      if (id === 'mallard') add(body, box(0.06, 0.05, 0.16), paint, 0, -0.035, front - 0.12);
+      if (WEAPONS[id].slot === 'shotgun') add(body, box(0.06, 0.05, 0.16), paint, 0, -0.035, front - 0.12);
       stickers.forEach((sid, i) => {
         const color = getSkin(sid)?.colors[0] ?? '#ffffff';
         add(body, new THREE.CircleGeometry(0.022, 12), lambert(color), -0.039, 0, 0.04 - i * 0.055).rotation.y = -Math.PI / 2;
@@ -521,10 +606,14 @@ function buildArm(): THREE.Group {
   const side = playing ? matchSide : eco.data.side;
   const gloves = eco.equippedGloves();
   const glovePattern = eco.data.items.find((i) => i.uid === eco.data.gloves)?.pattern;
+  const glovePaint = () => gloves
+    ? patterned(gloves.colors, 2, glovePattern, gloves.style, gloves.glow)
+    : lambert(SIDES[side].glove);
   const agent = eco.equippedAgent(side);
   const sleeve = agent === DEFAULT_AGENTS[side] ? SIDES[side].sleeve : agent.colors[0];
   const arm = new THREE.Group();
-  add(arm, box(0.082, 0.082, 0.11), gloves ? patterned(gloves.colors, 2, glovePattern) : lambert(SIDES[side].glove));
+  add(arm, box(0.082, 0.082, 0.11), glovePaint());
+  if (gloves?.glow) add(arm, box(0.086, 0.014, 0.03), lambert(gloves.glow), 0, 0.044, -0.025); // накладка на костяшках
   add(arm, box(0.1, 0.1, 0.35), lambert(sleeve), 0.04, -0.07, 0.21);
   return arm;
 }
@@ -577,8 +666,10 @@ let heroYaw = -0.25;
 let heroProps: THREE.Group[] = [];
 
 const HERO_GUNS: Record<Side, GunId[]> = {
-  T: ['awm', 'akr', 'akr12', 'val', 'mac10', 'mallard', 'm4', 'm4a1', 'm16', 'deagle', 'tec9', 'g22', 'usp', 'fiveseven'],
-  CT: ['awm', 'm4', 'm4a1', 'm16', 'mac10', 'mallard', 'akr', 'akr12', 'val', 'deagle', 'usp', 'fiveseven', 'g22', 'tec9'],
+  T: ['awm', 'akr', 'akr12', 'val', 'fnfal', 'mac10', 'mallard', 'm4', 'm4a1', 'm16', 'famas', 'm40', 'mp7', 'mp5', 'sm1014',
+    'deagle', 'tec9', 'g22', 'usp', 'fiveseven'],
+  CT: ['awm', 'm4', 'm4a1', 'm16', 'famas', 'm40', 'mp7', 'mp5', 'sm1014', 'mac10', 'mallard', 'akr', 'akr12', 'val', 'fnfal',
+    'deagle', 'usp', 'fiveseven', 'g22', 'tec9'],
 };
 
 /** скин на ствол: ствол в руках, нож на поясе; скин только на нож: нож в руках */
@@ -713,6 +804,7 @@ function startMatch(m: GameMode, side: Side): void {
 
   score.ally = score.enemy = 0;
   player.kills = 0;
+  matchDeaths = 0;
   primary = roundMode() ? startPistol() : side === 'T' ? 'akr' : 'm4';
   player.weapon = primary;
   player.alive = true;
@@ -767,6 +859,7 @@ function endRound(winner: Team, reason: string): void {
 function finish(won: boolean): void {
   playing = false;
   releaseAll();
+  for (let i = 0; i < matchDeaths; i++) eco.recordDeath();
   eco.recordMatch(player.kills, won);
   ui.showResult(won ? 'Победа' : 'Поражение', `Счёт ${score.ally}:${score.enemy}, ваших убийств: ${player.kills}. Заберите награду в лобби.`);
 }
@@ -782,7 +875,9 @@ function damage(attacker: Actor, victim: Actor, amount: number): void {
   if (victim !== player) (victim as Bot).mesh.visible = false;
   else { releaseAll(); ui.notice('Вы убиты'); }
   attacker.kills++;
+  if (victim === player) matchDeaths++;
   if (attacker === player) {
+    eco.recordKill(player.weapon);
     money = Math.min(16000, money + 300);
     ui.notice('Противник уничтожен', 900);
   }
@@ -1370,7 +1465,7 @@ renderer.setAnimationLoop(() => {
   }
 
   const inMatch = !$('hud').hidden;
-  const scoped = inMatch && aiming && player.weapon === 'awm';
+  const scoped = inMatch && aiming && WEAPONS[player.weapon].slot === 'sniper';
   hero.visible = !inMatch;
   let fov = 40;
   if (inMatch) {
