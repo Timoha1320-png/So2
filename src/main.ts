@@ -1,33 +1,36 @@
 import * as THREE from 'three';
-import { Bot } from './bots';
+import { Bot, buildAgent } from './bots';
 import type { Actor, BotWorld } from './bots';
-import { Economy } from './economy';
+import { Economy, getSkin } from './economy';
 import { buildMap } from './map';
 import type { BombSite } from './map';
-import { ARMS_ORDER, KILLS_PER_LEVEL, TDM_TARGET, WEAPONS } from './types';
+import {
+  ARMS_ORDER, DETAIL_PRESETS, KILLS_PER_LEVEL, MODES, RESOLUTION_PRESETS, TDM_TARGET, WEAPONS,
+} from './types';
 import type { GameMode, GunId, Team, WeaponId } from './types';
 import { UI } from './ui';
 
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
+const eco = new Economy();
 
+// ---------- сцена ----------
 const renderer = new THREE.WebGLRenderer({
   canvas: $('game') as HTMLCanvasElement,
   antialias: true,
   powerPreference: 'high-performance',
 });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.autoClear = false;
 
+const fog = new THREE.Fog(0xe8c895, 40, 100);
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xe8c895);
-scene.fog = new THREE.Fog(0xe8c895, 40, 100);
-const map = buildMap();
+scene.fog = fog;
+const map = buildMap(DETAIL_PRESETS[eco.data.settings.detail].textureSize);
 scene.add(map.group);
 
 const camera = new THREE.PerspectiveCamera(75, 1, 0.05, 200);
 camera.rotation.order = 'YXZ';
 
-// оружие рисуется вторым проходом и не проваливается в стены
 const viewScene = new THREE.Scene();
 const viewCamera = new THREE.PerspectiveCamera(60, 1, 0.01, 10);
 const viewSun = new THREE.DirectionalLight(0xffffff, 1.2);
@@ -43,12 +46,49 @@ function resize(): void {
     c.updateProjectionMatrix();
   }
 }
+
+function applySettings(): void {
+  const { pixelRatio, drawDistance } = RESOLUTION_PRESETS[eco.data.settings.resolution];
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatio));
+  camera.far = drawDistance;
+  fog.near = drawDistance * 0.45;
+  fog.far = drawDistance;
+  resize();
+}
 window.addEventListener('resize', resize);
 window.visualViewport?.addEventListener('resize', resize);
-resize();
+applySettings();
 
-const eco = new Economy();
-const ui = new UI(eco, startMatch);
+const ui = new UI(eco, startMatch, applySettings);
+
+// ---------- звук ----------
+let audio: AudioContext | null = null;
+let noise: AudioBuffer | null = null;
+
+function unlockAudio(): void {
+  if (!audio) {
+    audio = new AudioContext();
+    noise = audio.createBuffer(1, audio.sampleRate / 4, audio.sampleRate);
+    const data = noise.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / data.length) ** 3;
+  }
+  if (audio.state === 'suspended') void audio.resume();
+}
+document.addEventListener('touchend', unlockAudio);
+
+function shotSound(loudness: number, freq: number): void {
+  const volume = eco.data.settings.volume * loudness;
+  if (!audio || !noise || volume <= 0.01) return;
+  const src = audio.createBufferSource();
+  src.buffer = noise;
+  const filter = audio.createBiquadFilter();
+  filter.type = 'lowpass';
+  filter.frequency.value = freq;
+  const gain = audio.createGain();
+  gain.gain.value = volume;
+  src.connect(filter).connect(gain).connect(audio.destination);
+  src.start();
+}
 
 // ---------- состояние ----------
 const player: Actor = {
@@ -73,7 +113,6 @@ let drawTime = 0;
 let attackTime = 9;
 const ammo = {} as Record<WeaponId, { ammo: number; reserve: number }>;
 
-// Defuse
 let attackers: Team = 'ally';
 let round = 0;
 let freeze = 0;
@@ -84,6 +123,9 @@ let planted: THREE.Vector3 | null = null;
 let fuse = 0;
 let worker: Actor | null = null;
 let progress = 0;
+
+const bombMode = () => mode === 'defuse' || mode === 'allies';
+const roundMode = () => bombMode() || mode === 'duel';
 
 const bomb = new THREE.Mesh(
   new THREE.BoxGeometry(0.5, 0.25, 0.35),
@@ -96,20 +138,21 @@ const tracers: { line: THREE.Line; life: number }[] = [];
 const tracerMat = new THREE.LineBasicMaterial({ color: 0xfff2a8 });
 
 function tracer(from: THREE.Vector3, to: THREE.Vector3): void {
+  if (!DETAIL_PRESETS[eco.data.settings.detail].effects) return;
   const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([from, to]), tracerMat);
   scene.add(line);
   tracers.push({ line, life: 0.06 });
 }
 
 // ---------- модели оружия ----------
-const lambert = (color: number) => new THREE.MeshLambertMaterial({ color });
+const lambert = (color: THREE.ColorRepresentation) => new THREE.MeshLambertMaterial({ color });
 
-function skinMaterial(weapon: WeaponId, repeat = 1): THREE.MeshLambertMaterial {
-  const fallback: [string, string] = WEAPONS[weapon].melee ? ['#c9ced8', '#8a909c'] : ['#4a4f58', '#2b2f36'];
-  const [a, b] = eco.equippedSkin(weapon)?.colors ?? fallback;
+function patterned([a, b]: [string, string], repeat = 1): THREE.MeshLambertMaterial {
+  const size = DETAIL_PRESETS[eco.data.settings.detail].textureSize;
   const c = document.createElement('canvas');
-  c.width = c.height = 64;
+  c.width = c.height = size;
   const g = c.getContext('2d')!;
+  g.scale(size / 64, size / 64);
   g.fillStyle = a;
   g.fillRect(0, 0, 64, 64);
   g.strokeStyle = b;
@@ -140,79 +183,125 @@ function add(
 
 const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
 
-/** Плоский клинок: x контура идёт вперёд (-Z), y вверх */
-function blade(points: (s: THREE.Shape) => void): THREE.ExtrudeGeometry {
+/** Плоский клинок: x контура идёт вперёд, y вверх */
+function blade(draw: (s: THREE.Shape) => void): THREE.ExtrudeGeometry {
   const shape = new THREE.Shape();
-  points(shape);
+  draw(shape);
   const geo = new THREE.ExtrudeGeometry(shape, { depth: 0.012, bevelEnabled: false });
   geo.translate(0, 0, -0.006);
   geo.rotateY(Math.PI / 2);
   return geo;
 }
 
-function polygon(coords: number[][]): THREE.ExtrudeGeometry {
-  return blade((s) => {
-    s.moveTo(coords[0][0], coords[0][1]);
-    coords.slice(1).forEach(([x, y]) => s.lineTo(x, y));
+const polygon = (points: number[][]) =>
+  blade((s) => {
+    s.moveTo(points[0][0], points[0][1]);
+    points.slice(1).forEach(([x, y]) => s.lineTo(x, y));
   });
-}
 
 interface Model { group: THREE.Group; handles: THREE.Group[]; }
 
-function buildWeapon(id: WeaponId): Model {
+/** length, ствол, магазин: [длина, высота, наклон], приклад, прицел */
+const GUNS: Record<GunId, [number, number, [number, number, number] | null, boolean, boolean]> = {
+  akr: [0.5, 0.3, [0.07, 0.16, 0.4], true, false],
+  akr12: [0.52, 0.28, [0.07, 0.17, 0.3], true, true],
+  m4: [0.5, 0.3, [0.07, 0.15, 0], true, false],
+  m4a1: [0.46, 0.46, [0.07, 0.15, 0], true, false],
+  m16: [0.62, 0.34, [0.07, 0.12, 0.1], true, false],
+  val: [0.4, 0.4, [0.08, 0.11, 0.15], true, true],
+  awm: [0.75, 0.45, [0.1, 0.08, 0], true, true],
+  deagle: [0.28, 0.04, null, false, false],
+  fiveseven: [0.25, 0.03, null, false, false],
+  usp: [0.24, 0.14, null, false, false],
+  g22: [0.23, 0.04, null, false, false],
+  tec9: [0.34, 0.12, [0.05, 0.15, 0], false, false],
+  mac10: [0.3, 0.08, [0.05, 0.2, 0], false, false],
+  mallard: [0.5, 0.38, null, true, false],
+};
+
+function buildWeapon(id: WeaponId, stickers: string[] = []): Model {
   const group = new THREE.Group();
   const handles: THREE.Group[] = [];
   const dark = lambert(0x23252b);
   const steel = lambert(0xaab0bc);
+  const melee = WEAPONS[id].melee;
+  const colors = eco.equippedSkin(id)?.colors ?? (melee ? ['#c9ced8', '#8a909c'] : ['#4a4f58', '#2b2f36']) as [string, string];
+  const paint = patterned(colors, melee ? 5 : 1);
 
-  if (id === 'butterfly') {
-    const paint = skinMaterial(id, 5);
-    add(group, polygon([[0, -0.022], [0.2, -0.022], [0.27, 0.005], [0.2, 0.022], [0, 0.022]]), paint);
-    for (const side of [-1, 1]) {
-      const pivot = new THREE.Group(); // ось вращения у основания клинка
-      add(pivot, box(0.02, 0.018, 0.19), dark, 0, side * 0.016, 0.095);
-      add(pivot, box(0.024, 0.008, 0.13), paint, 0, side * 0.016, 0.095);
-      add(pivot, box(0.028, 0.022, 0.02), steel, 0, side * 0.016, 0.19);
-      group.add(pivot);
-      handles.push(pivot);
+  switch (id) {
+    case 'butterfly':
+      add(group, polygon([[0, -0.022], [0.2, -0.022], [0.27, 0.005], [0.2, 0.022], [0, 0.022]]), paint);
+      for (const side of [-1, 1]) {
+        const pivot = new THREE.Group();
+        add(pivot, box(0.02, 0.018, 0.19), dark, 0, side * 0.016, 0.095);
+        add(pivot, box(0.024, 0.008, 0.13), paint, 0, side * 0.016, 0.095);
+        add(pivot, box(0.028, 0.022, 0.02), steel, 0, side * 0.016, 0.19);
+        group.add(pivot);
+        handles.push(pivot);
+      }
+      break;
+    case 'karambit': {
+      add(group, blade((s) => {
+        s.moveTo(0, 0.025);
+        s.quadraticCurveTo(0.17, 0.07, 0.23, -0.11);
+        s.quadraticCurveTo(0.12, 0.005, 0, -0.022);
+      }), paint);
+      add(group, box(0.032, 0.048, 0.08), dark, 0, 0, 0.04);
+      add(group, box(0.03, 0.044, 0.07), dark, 0, -0.012, 0.105, 0.3);
+      add(group, new THREE.TorusGeometry(0.034, 0.01, 8, 20), steel, 0, -0.035, 0.17).rotation.y = Math.PI / 2;
+      break;
     }
-  } else if (id === 'karambit') {
-    const paint = skinMaterial(id, 5);
-    add(group, blade((s) => {
-      s.moveTo(0, 0.025);
-      s.quadraticCurveTo(0.17, 0.07, 0.23, -0.11);
-      s.quadraticCurveTo(0.12, 0.005, 0, -0.022);
-    }), paint);
-    add(group, box(0.032, 0.048, 0.08), dark, 0, 0, 0.04);
-    add(group, box(0.03, 0.044, 0.07), dark, 0, -0.012, 0.105, 0.3);
-    const ring = add(group, new THREE.TorusGeometry(0.034, 0.01, 8, 20), steel, 0, -0.035, 0.17);
-    ring.rotation.y = Math.PI / 2;
-  } else if (id === 'm9') {
-    const paint = skinMaterial(id, 5);
-    add(group, polygon([
-      [0, -0.028], [0.23, -0.028], [0.3, 0.012], [0.22, 0.012], [0.19, 0.03],
-      [0.15, 0.03], [0.135, 0.018], [0.12, 0.03], [0.105, 0.018], [0.09, 0.03], [0, 0.03],
-    ]), paint);
-    add(group, box(0.03, 0.095, 0.018), steel, 0, 0.004, 0.008);
-    add(group, new THREE.TorusGeometry(0.018, 0.005, 6, 14), steel, 0, 0.062, 0.008);
-    add(group, new THREE.CylinderGeometry(0.022, 0.022, 0.13, 10), dark, 0, 0, 0.08, Math.PI / 2);
-    add(group, box(0.036, 0.055, 0.025), steel, 0, 0, 0.155);
-  } else if (id === 'daggers') {
-    const paint = skinMaterial(id, 5);
-    for (const x of [0, -0.3]) {
-      add(group, polygon([[0, -0.035], [0.08, -0.02], [0.17, 0], [0.08, 0.02], [0, 0.035]]), paint, x);
-      add(group, box(0.02, 0.025, 0.05), steel, x, 0, 0.02);
-      add(group, box(0.1, 0.03, 0.03), dark, x, 0, 0.055);
+    case 'm9':
+      add(group, polygon([[0, -0.028], [0.23, -0.028], [0.3, 0.012], [0.22, 0.012], [0.19, 0.03],
+        [0.15, 0.03], [0.135, 0.018], [0.12, 0.03], [0.105, 0.018], [0.09, 0.03], [0, 0.03]]), paint);
+      add(group, box(0.03, 0.095, 0.018), steel, 0, 0.004, 0.008);
+      add(group, new THREE.TorusGeometry(0.018, 0.005, 6, 14), steel, 0, 0.062, 0.008);
+      add(group, new THREE.CylinderGeometry(0.022, 0.022, 0.13, 10), dark, 0, 0, 0.08, Math.PI / 2);
+      break;
+    case 'sting':
+      add(group, polygon([[0, -0.018], [0.32, 0], [0, 0.018]]), paint);
+      add(group, box(0.025, 0.08, 0.015), steel);
+      add(group, new THREE.CylinderGeometry(0.018, 0.022, 0.13, 8), dark, 0, 0, 0.07, Math.PI / 2);
+      add(group, new THREE.SphereGeometry(0.025, 10, 8), steel, 0, 0, 0.15);
+      break;
+    case 'daggers':
+      for (const x of [0, -0.3]) {
+        add(group, polygon([[0, -0.035], [0.08, -0.02], [0.17, 0], [0.08, 0.02], [0, 0.035]]), paint, x);
+        add(group, box(0.02, 0.025, 0.05), steel, x, 0, 0.02);
+        add(group, box(0.1, 0.03, 0.03), dark, x, 0, 0.055);
+      }
+      break;
+    case 'jkommando':
+      add(group, polygon([[0, -0.028], [0.19, -0.028], [0.26, 0.032], [0, 0.028]]), paint);
+      add(group, box(0.032, 0.056, 0.15), dark, 0, -0.004, 0.075);
+      add(group, box(0.036, 0.018, 0.1), paint, 0, -0.004, 0.08);
+      break;
+    case 'mantis':
+      add(group, blade((s) => {
+        s.moveTo(0, 0.02);
+        s.quadraticCurveTo(0.06, 0.13, 0.27, 0.07);
+        s.quadraticCurveTo(0.14, 0.06, 0.1, 0);
+        s.lineTo(0, -0.025);
+      }), paint);
+      add(group, box(0.03, 0.045, 0.14), dark, 0, -0.012, 0.07, 0.15);
+      add(group, new THREE.TorusGeometry(0.028, 0.009, 8, 18), paint, 0, -0.035, 0.165).rotation.y = Math.PI / 2;
+      break;
+    default: {
+      const [len, barrel, mag, stock, scope] = GUNS[id];
+      const front = -len + 0.1;
+      add(group, box(0.075, 0.095, len), paint, 0, 0, -len / 2 + 0.1);
+      add(group, box(0.035, 0.035, barrel), dark, 0, 0.02, front - barrel / 2);
+      add(group, box(0.05, 0.13, 0.065), dark, 0, -0.095, 0.06, -0.25); // рукоять
+      if (mag) add(group, box(0.05, mag[1], mag[0]), id === 'akr' ? paint : dark, 0, -0.05 - mag[1] / 2, -0.11, mag[2]);
+      if (stock) add(group, box(0.065, 0.085, 0.19), paint, 0, -0.025, 0.19);
+      if (scope) add(group, box(0.045, 0.05, 0.2), dark, 0, 0.085, -0.1);
+      if (id === 'val') add(group, box(0.065, 0.065, 0.3), dark, 0, 0.02, front - 0.17);
+      if (id === 'mallard') add(group, box(0.06, 0.05, 0.16), paint, 0, -0.035, front - 0.12);
+      stickers.forEach((sid, i) => {
+        const color = getSkin(sid)?.colors[0] ?? '#ffffff';
+        add(group, new THREE.CircleGeometry(0.022, 12), lambert(color), -0.039, 0, 0.04 - i * 0.055).rotation.y = -Math.PI / 2;
+      });
     }
-  } else {
-    const paint = skinMaterial(id);
-    const length = id === 'awm' ? 0.75 : id === 'deagle' ? 0.26 : 0.5;
-    add(group, box(0.075, 0.1, length), paint, 0, 0, -length / 2 + 0.1);
-    add(group, box(0.035, 0.035, length * 0.6), dark, 0, 0.02, -length - 0.02);
-    add(group, box(0.05, 0.14, 0.07), id === 'akr' ? paint : dark, 0, -0.1, id === 'deagle' ? 0.07 : -0.1, id === 'akr' ? 0.35 : 0);
-    if (id !== 'deagle') add(group, box(0.07, 0.09, 0.18), paint, 0, -0.03, 0.18);
-    if (id === 'awm') add(group, box(0.05, 0.06, 0.24), dark, 0, 0.09, -0.12);
-    if (id === 'm4') add(group, box(0.03, 0.05, 0.14), dark, 0, 0.075, -0.08);
   }
   return { group, handles };
 }
@@ -234,61 +323,43 @@ function buildViewModel(): void {
   dispose(viewModel);
   viewModel.clear();
   const id = player.weapon;
-  const model = buildWeapon(id);
+  const model = buildWeapon(id, eco.equippedItem(id)?.stickers);
   handles = model.handles;
   if (WEAPONS[id].melee) {
-    model.group.rotation.set(0.15, 0.75, -0.2); // поворачиваем клинок плоскостью к камере
+    model.group.rotation.set(0.15, 0.75, -0.2);
     model.group.scale.setScalar(1.2);
   }
   viewModel.add(model.group);
 
-  const skin = lambert(0xc98e62);
-  const sleeve = lambert(0x2a3453);
-  add(viewModel, box(0.08, 0.08, 0.11), skin, 0.01, -0.07, 0.1);
-  add(viewModel, box(0.1, 0.1, 0.35), sleeve, 0.05, -0.14, 0.31, -0.25);
-  if (id === 'daggers') {
-    add(viewModel, box(0.08, 0.08, 0.11), skin, -0.24, -0.08, 0.06);
-    add(viewModel, box(0.1, 0.1, 0.35), sleeve, -0.28, -0.15, 0.27, -0.25);
-  }
+  const gloves = eco.equippedGloves();
+  const arm = (x: number, y: number, z: number) => {
+    add(viewModel, box(0.082, 0.082, 0.11), gloves ? patterned(gloves.colors, 2) : lambert(0xc98e62), x, y, z);
+    add(viewModel, box(0.1, 0.1, 0.35), lambert(eco.equippedAgent().colors[0]), x + 0.04, y - 0.07, z + 0.21);
+  };
+  arm(0.01, -0.07, 0.1);
+  if (id === 'daggers') arm(-0.25, -0.08, 0.07);
+  else if (!WEAPONS[id].melee && WEAPONS[id].slot !== 'pistol') arm(-0.06, -0.07, -0.2);
 }
 
-// ---------- оперативник в лобби ----------
+// ---------- агент в лобби ----------
 const HERO_Z = 24;
 const hero = new THREE.Group();
 hero.position.set(0, 0, HERO_Z);
 scene.add(hero);
 let heroYaw = -0.25;
+let heroGun: THREE.Group | null = null;
 
 function buildHero(): void {
-  dispose(hero);
+  if (heroGun) dispose(heroGun); // материалы самой фигуры общие, их не трогаем
   hero.clear();
-  const shirt = lambert(0xa94f30);
-  const pants = lambert(0x4a4b38);
-  const black = lambert(0x1c1d22);
-  const cloth = lambert(0xc9c6bd);
-  const skin = lambert(0xc98e62);
-
-  for (const side of [-1, 1]) {
-    add(hero, box(0.19, 0.78, 0.22), pants, side * 0.13, 0.5, 0);
-    add(hero, box(0.21, 0.14, 0.34), black, side * 0.13, 0.07, 0.04);
-    add(hero, box(0.15, 0.4, 0.17), shirt, side * 0.34, 1.28, 0.02, -0.25);
-    add(hero, box(0.12, 0.12, 0.34), skin, side * 0.28, 1.06, 0.18);
-    add(hero, box(0.12, 0.11, 0.12), black, side * 0.2, 1.08, 0.36);
-  }
-  add(hero, box(0.5, 0.1, 0.29), black, 0, 0.93, 0);
-  add(hero, box(0.54, 0.56, 0.3), shirt, 0, 1.26, 0);
-  add(hero, box(0.3, 0.22, 0.34), cloth, 0, 1.55, 0.01);
-  add(hero, box(0.27, 0.29, 0.27), cloth, 0, 1.74, 0);
-  add(hero, box(0.2, 0.06, 0.02), skin, 0, 1.76, 0.14);
-  add(hero, box(0.22, 0.04, 0.02), black, 0, 1.765, 0.152);
-  add(hero, new THREE.SphereGeometry(0.165, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), cloth, 0, 1.82, 0);
-
-  const guns: GunId[] = ['awm', 'akr', 'm4', 'deagle'];
-  const gun = buildWeapon(guns.find((g) => eco.equippedSkin(g)) ?? 'akr').group;
-  gun.position.set(0.14, 1.14, 0.36);
-  gun.rotation.set(-0.18, Math.PI / 2, 0, 'YXZ');
-  gun.scale.setScalar(1.15);
-  hero.add(gun);
+  const rig = buildAgent(eco.equippedAgent(), undefined, eco.equippedGloves()?.colors);
+  const guns: GunId[] = ['awm', 'akr', 'm4', 'm4a1', 'akr12', 'm16', 'val', 'mallard', 'mac10', 'deagle'];
+  const id: GunId = guns.find((g) => eco.equippedSkin(g)) ?? 'akr';
+  heroGun = buildWeapon(id, eco.equippedItem(id)?.stickers).group;
+  heroGun.rotation.set(-0.18, Math.PI / 2, 0, 'YXZ');
+  heroGun.scale.setScalar(1.15);
+  rig.hand.add(heroGun);
+  hero.add(rig.group);
 }
 buildHero();
 eco.onChange(buildHero);
@@ -307,7 +378,7 @@ heroZone.addEventListener('touchmove', (e) => {
   }
 }, { passive: true });
 
-// ---------- кнопка ножа ----------
+// ---------- смена оружия ----------
 const knifeButton = document.createElement('button');
 knifeButton.id = 'btn-knife';
 knifeButton.className = 'act';
@@ -325,23 +396,20 @@ function setWeapon(id: WeaponId): void {
   buildViewModel();
 }
 
-function refill(): void {
-  for (const w of Object.values(WEAPONS)) ammo[w.id] = { ammo: w.mag, reserve: w.reserve };
-}
-
 // ---------- матч и раунды ----------
 const actors = (): Actor[] => [player, ...bots];
 const enemyOf = (t: Team): Team => (t === 'ally' ? 'enemy' : 'ally');
+const teamAlive = (t: Team) => actors().some((a) => a.team === t && a.alive);
 
-function spawnPoint(a: Actor): THREE.Vector3 {
-  const side = mode === 'defuse' ? (a.team === attackers ? 'ally' : 'enemy') : a.team;
-  const list = map.spawns[side];
-  const i = a === player ? 2 : (a as Bot).index % list.length;
-  return list[i];
+function armsWeapon(a: Actor): WeaponId {
+  const id = ARMS_ORDER[Math.min(ARMS_ORDER.length - 1, Math.floor(a.kills / KILLS_PER_LEVEL))];
+  return a === player && WEAPONS[id].melee ? eco.data.knife : id;
 }
 
 function spawn(a: Actor): void {
-  const at = spawnPoint(a);
+  const side: Team = bombMode() ? (a.team === attackers ? 'ally' : 'enemy') : a.team;
+  const list = map.spawns[side];
+  const at = list[a === player ? 2 : (a as Bot).index % list.length];
   if (mode === 'arms') a.weapon = armsWeapon(a);
   if (a !== player) { (a as Bot).spawn(at); return; }
   player.pos.copy(at);
@@ -350,34 +418,36 @@ function spawn(a: Actor): void {
   yaw = at.z > 0 ? 0 : Math.PI;
   pitch = 0;
   vy = 0;
-  refill();
+  for (const w of Object.values(WEAPONS)) ammo[w.id] = { ammo: w.mag, reserve: w.reserve };
   setWeapon(player.weapon);
 }
 
-function armsWeapon(a: Actor): WeaponId {
-  const id = ARMS_ORDER[Math.min(ARMS_ORDER.length - 1, Math.floor(a.kills / KILLS_PER_LEVEL))];
-  return a === player && WEAPONS[id].melee ? eco.data.knife : id;
-}
-
 function startMatch(m: GameMode): void {
+  unlockAudio();
   mode = m;
+  const def = MODES.find((d) => d.id === m)!;
   bots.forEach((b) => scene.remove(b.mesh));
   bots = [];
-  for (let i = 0; i < 9; i++) {
-    const team: Team = i < 4 ? 'ally' : 'enemy';
-    const bot = new Bot(team, i < 4 ? (i < 2 ? i : i + 1) : i - 4);
-    bot.weapon = i % 3 === 0 ? 'm4' : 'akr';
+  const pool: WeaponId[] = ['akr', 'm4', 'm16', 'akr12', 'val', 'm4a1', 'mac10'];
+  const addBot = (team: Team, index: number) => {
+    const bot = new Bot(team, index);
+    bot.weapon = pool[Math.floor(Math.random() * pool.length)];
     bots.push(bot);
     scene.add(bot.mesh);
-  }
+  };
+  for (let i = 0; i < def.allies - 1; i++) addBot('ally', i < 2 ? i : i + 1);
+  for (let i = 0; i < def.enemies; i++) addBot('enemy', i);
+
   score.ally = score.enemy = 0;
   player.kills = 0;
-  primary = mode === 'defuse' ? 'deagle' : 'akr';
+  primary = roundMode() ? 'usp' : 'akr';
   player.weapon = primary;
+  player.alive = true;
   attackers = 'ally';
   round = 0;
   money = 800;
   time = 600;
+  freeze = roundOver = 0;
   bomb.visible = false;
   planted = null;
   releaseAll();
@@ -388,23 +458,22 @@ function startMatch(m: GameMode): void {
   $('buy-menu').hidden = true;
   $('btn-use').hidden = true;
   playing = true;
-  if (mode === 'defuse') startRound();
+  if (roundMode()) startRound();
   else actors().forEach(spawn);
 }
 
 function startRound(): void {
   round++;
-  if (round === 5) {
+  if (bombMode() && round === 5) {
     attackers = 'enemy';
     money = 800;
-    primary = 'deagle';
     player.alive = false;
   }
-  if (!player.alive) primary = 'deagle';
+  if (!player.alive) primary = 'usp';
   player.weapon = primary;
-  freeze = 8;
+  freeze = 7;
   roundOver = 0;
-  time = 100;
+  time = mode === 'duel' ? 60 : 100;
   planted = null;
   bomb.visible = false;
   worker = null;
@@ -412,7 +481,8 @@ function startRound(): void {
   targetSite = map.sites[Math.floor(Math.random() * 2)];
   actors().forEach(spawn);
   $('btn-buy').hidden = false;
-  ui.notice(attackers === 'ally' ? `Раунд ${round}: заложите бомбу` : `Раунд ${round}: защитите точки A и B`, 4000);
+  const task = mode === 'duel' ? 'уничтожьте противников' : attackers === 'ally' ? 'заложите бомбу' : 'защитите точки';
+  ui.notice(`Раунд ${round}: ${task}`, 4000);
 }
 
 function endRound(winner: Team, reason: string): void {
@@ -463,11 +533,15 @@ const world: BotWorld = {
   map,
   actors,
   damage,
-  tracer,
+  tracer(from, to) {
+    tracer(from, to);
+    shotSound(0.5 / (1 + from.distanceTo(player.pos) * 0.12), 1200);
+  },
   goal(bot) {
-    if (mode !== 'defuse') return null;
-    if (planted) return planted;
     const offset = new THREE.Vector3((bot.index - 2) * 0.9, 0, (bot.index % 2) * 1.4);
+    if (mode === 'duel') return offset.add(new THREE.Vector3(0, 0, 1));
+    if (!bombMode()) return null;
+    if (planted) return planted;
     const site = bot.team === attackers ? targetSite : map.sites[bot.index % 2];
     return offset.add(site.center);
   },
@@ -476,12 +550,12 @@ const world: BotWorld = {
 const near = (a: Actor, p: THREE.Vector3, r: number) => Math.hypot(a.pos.x - p.x, a.pos.z - p.z) < r;
 
 function canUse(a: Actor): boolean {
-  if (!a.alive || freeze > 0 || roundOver > 0) return false;
+  if (!bombMode() || !a.alive || freeze > 0 || roundOver > 0) return false;
   if (planted) return a.team !== attackers && near(a, planted, 2);
   return a.team === attackers && map.sites.some((s) => near(a, s.center, s.radius));
 }
 
-function updateDefuse(dt: number): void {
+function updateRounds(dt: number): void {
   if (roundOver > 0) {
     roundOver -= dt;
     if (roundOver <= 0) {
@@ -496,6 +570,17 @@ function updateDefuse(dt: number): void {
       $('btn-buy').hidden = true;
       $('buy-menu').hidden = true;
       ui.notice('Вперёд!');
+    }
+    return;
+  }
+
+  if (mode === 'duel') {
+    time -= dt;
+    if (!teamAlive('ally')) endRound('enemy', 'Команда уничтожена');
+    else if (!teamAlive('enemy')) endRound('ally', 'Противники уничтожены');
+    else if (time <= 0) {
+      const hp = (t: Team) => actors().filter((a) => a.team === t && a.alive).reduce((s, a) => s + a.hp, 0);
+      endRound(hp('ally') >= hp('enemy') ? 'ally' : 'enemy', 'Время вышло');
     }
     return;
   }
@@ -524,16 +609,15 @@ function updateDefuse(dt: number): void {
     }
   }
 
-  const alive = (t: Team) => actors().some((a) => a.team === t && a.alive);
   if (planted) {
     fuse -= dt;
     time = fuse;
     if (fuse <= 0) endRound(attackers, 'Взрыв');
-    else if (!alive(enemyOf(attackers))) endRound(attackers, 'Защита уничтожена');
+    else if (!teamAlive(enemyOf(attackers))) endRound(attackers, 'Защита уничтожена');
   } else {
     time -= dt;
-    if (!alive(attackers)) endRound(enemyOf(attackers), 'Атака уничтожена');
-    else if (!alive(enemyOf(attackers))) endRound(attackers, 'Защита уничтожена');
+    if (!teamAlive(attackers)) endRound(enemyOf(attackers), 'Атака уничтожена');
+    else if (!teamAlive(enemyOf(attackers))) endRound(attackers, 'Защита уничтожена');
     else if (time <= 0) endRound(enemyOf(attackers), 'Время вышло');
   }
 }
@@ -556,26 +640,31 @@ function shoot(): void {
   if (!w.melee) {
     if (a.ammo <= 0) { reload(); return; }
     a.ammo--;
+    shotSound(w.id === 'val' || w.id === 'usp' ? 0.4 : 0.9, w.slot === 'pistol' ? 3200 : 2000);
   }
   cooldown = w.interval;
   attackTime = 0;
+  recoil = 1;
 
-  const spread = w.spread * (aiming ? 0.3 : player.weapon === 'awm' ? 12 : 1);
+  const spread = w.spread * (aiming ? 0.3 : w.slot === 'sniper' ? 12 : 1);
   camera.updateMatrixWorld();
-  raycaster.setFromCamera(new THREE.Vector2((Math.random() - 0.5) * spread * 2, (Math.random() - 0.5) * spread * 2), camera);
   raycaster.far = w.range;
   const targets = bots.filter((b) => b.alive && b.team !== player.team).map((b) => b.mesh);
   targets.forEach((m) => m.updateMatrixWorld(true));
-  const hit = raycaster.intersectObjects([map.group, ...targets], true)[0];
 
-  recoil = 1;
-  pitch = Math.min(1.45, pitch + w.recoil);
-  if (!w.melee) {
-    const from = camera.localToWorld(new THREE.Vector3(0.2, -0.15, -0.8));
-    tracer(from, hit ? hit.point : raycaster.ray.at(w.range, new THREE.Vector3()));
+  for (let i = 0; i < w.pellets; i++) {
+    const aim = new THREE.Vector2((Math.random() - 0.5) * spread * 2, (Math.random() - 0.5) * spread * 2);
+    raycaster.setFromCamera(aim, camera);
+    const hit = raycaster.intersectObjects([map.group, ...targets], true)[0];
+    if (!w.melee) {
+      const from = camera.localToWorld(new THREE.Vector3(0.2, -0.15, -0.8));
+      tracer(from, hit ? hit.point : raycaster.ray.at(w.range, new THREE.Vector3()));
+    }
+    let node: THREE.Object3D | null = hit?.object ?? null;
+    while (node && !node.userData.bot) node = node.parent;
+    if (node) damage(player, node.userData.bot as Bot, w.damage * (hit.object.userData.head ? 2.5 : 1));
   }
-  const bot = hit?.object.parent?.userData.bot as Bot | undefined;
-  if (bot) damage(player, bot, w.damage * (hit.object.userData.head ? 2.5 : 1));
+  pitch = Math.min(1.45, pitch + w.recoil);
 }
 
 // ---------- мультитач ----------
@@ -606,6 +695,7 @@ hud.addEventListener('touchstart', (e) => {
   const el = e.target as HTMLElement;
   if (el.closest('#btn-exit, #btn-buy, #buy-menu')) return;
   e.preventDefault();
+  unlockAudio();
   for (const t of Array.from(e.changedTouches)) {
     const button = el.closest<HTMLElement>('.act');
     let role = '';
@@ -667,9 +757,9 @@ document.addEventListener('visibilitychange', releaseAll);
 
 $('btn-buy').addEventListener('click', () => {
   if (!player.alive) return;
-  const defuse = mode === 'defuse';
-  ui.toggleBuyMenu(defuse ? money : 99999, (w) => {
-    if (defuse) {
+  const paid = roundMode();
+  ui.toggleBuyMenu(paid ? money : 99999, (w) => {
+    if (paid) {
       if (freeze <= 0 || money < WEAPONS[w].buyPrice) return;
       money -= WEAPONS[w].buyPrice;
       ui.notice(`Куплено. Остаток $${money}`);
@@ -714,15 +804,17 @@ function updatePlayer(dt: number): void {
   if (firePressed || (held && WEAPONS[player.weapon].auto)) shoot();
 }
 
+const bestKills = (t: Team) => Math.max(0, ...actors().filter((a) => a.team === t).map((a) => a.kills));
+
 function update(dt: number): void {
   cooldown -= dt;
-  if (mode === 'defuse') updateDefuse(dt);
+  if (roundMode()) updateRounds(dt);
   else {
     time -= dt;
     if (time <= 0) {
       if (mode === 'arms') {
-        score.ally = Math.floor(Math.max(...actors().filter((a) => a.team === 'ally').map((a) => a.kills)) / KILLS_PER_LEVEL);
-        score.enemy = Math.floor(Math.max(...actors().filter((a) => a.team === 'enemy').map((a) => a.kills)) / KILLS_PER_LEVEL);
+        score.ally = Math.floor(bestKills('ally') / KILLS_PER_LEVEL);
+        score.enemy = Math.floor(bestKills('enemy') / KILLS_PER_LEVEL);
       }
       finish(score.ally > score.enemy);
     }
@@ -737,20 +829,17 @@ function update(dt: number): void {
   if (freeze <= 0) for (const b of bots) b.update(dt, world);
   if (!playing) return;
 
-  const usable = mode === 'defuse' && canUse(player);
-  $('btn-use').hidden = !usable;
+  $('btn-use').hidden = !canUse(player);
   $('btn-use').textContent = planted ? 'Разминировать' : 'Установить';
   $('btn-aim').classList.toggle('on', aiming);
 
-  const level = (t: Team) =>
-    1 + Math.floor(Math.max(...actors().filter((a) => a.team === t).map((a) => a.kills)) / KILLS_PER_LEVEL);
   ui.updateHud({
     hp: player.hp,
     ammo: ammo[player.weapon].ammo,
     reserve: ammo[player.weapon].reserve,
     weapon: player.weapon,
-    scoreA: mode === 'arms' ? level('ally') : score.ally,
-    scoreB: mode === 'arms' ? level('enemy') : score.enemy,
+    scoreA: mode === 'arms' ? 1 + Math.floor(bestKills('ally') / KILLS_PER_LEVEL) : score.ally,
+    scoreB: mode === 'arms' ? 1 + Math.floor(bestKills('enemy') / KILLS_PER_LEVEL) : score.enemy,
     time: freeze > 0 ? freeze : time,
   });
 }
@@ -761,7 +850,7 @@ function animateViewModel(dt: number): void {
   recoil = Math.max(0, recoil - dt * 8);
   const knife = WEAPONS[player.weapon].melee;
   const dip = reloading > 0 ? Math.sin((1 - reloading / WEAPONS[player.weapon].reload) * Math.PI) : 0;
-  const draw = 1 - Math.min(1, drawTime / 0.3); // подъём снизу
+  const draw = 1 - Math.min(1, drawTime / 0.3);
   const swing = knife && attackTime < 0.35 ? Math.sin((attackTime / 0.35) * Math.PI) : 0;
 
   viewModel.position.set(
@@ -775,14 +864,12 @@ function animateViewModel(dt: number): void {
     dip * 0.5 + swing * 0.5,
   );
 
-  // бабочка: рукояти раскрываются при доставании и прокручиваются при ударе
   if (handles.length === 2) {
     const open = Math.min(1, Math.max(0, (drawTime - 0.12) / 0.45));
     const flick = Math.min(1, attackTime / 0.4);
     const fold = (1 - open) * Math.PI;
-    const spin = flick < 1 ? Math.sin(flick * Math.PI) * 2.2 : 0;
     handles[0].rotation.x = -fold;
-    handles[1].rotation.x = fold + spin;
+    handles[1].rotation.x = fold + (flick < 1 ? Math.sin(flick * Math.PI) * 2.2 : 0);
   }
 }
 
