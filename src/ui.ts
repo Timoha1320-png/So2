@@ -1,16 +1,16 @@
 import {
-  CASES, MAX_STICKERS, PASS_REWARDS, SKINS, caseContents, formatPattern, getSkin, levelReward, odds,
+  CASES, MAX_STICKERS, PASS_REWARDS, SKINS, caseContents, formatPattern, getSkin, itemTitle, levelReward, odds,
   patternTransform, priceOf, rewardLabel, skinTitle,
 } from './economy';
 import type { Economy } from './economy';
 import { redeemCode } from './dev';
 import {
   BUY_COLUMNS, CHARMS, CRAFT_COST, CROSSHAIR_COLORS, DISMANTLE_YIELD, FRAGMENT_PRICES, HUD_BUTTONS, KIND_LABELS,
-  LAYOUT_SCALE, MODES, RARITIES, RARITY_COLORS, SIDES, WEAPONS,
+  LAYOUT_SCALE, MODES, PATTERN_STYLE_LABELS, RARITIES, RARITY_COLORS, SIDES, WEAPONS, kdRatio,
 } from './types';
 import type {
   ButtonLayout, CaseDef, CaseResult, CharmId, CharmShape, Crosshair, CrosshairColor, GameMode,
-  HudButtonId, HudLayout, Item, ModeDef, PassReward, Quality, Rarity, Side, Skin, WeaponId,
+  HudButtonId, HudLayout, Item, ModeDef, PassReward, PatternStyle, Quality, Rarity, Side, Skin, WeaponId,
   Slot,
 } from './types';
 
@@ -59,6 +59,16 @@ const SHAPES: Record<WeaponId, [string, string, string]> = {
   sting: ['M38 18L96 20L38 25Z', 'M42 20L78 21L42 23Z', 'M12 17H34V25H12ZM34 13H38V29H34ZM6 21a4 4 0 1 0 8 0a4 4 0 1 0-8 0Z'],
   daggers: ['M34 12L62 4L48 18ZM34 28L62 36L48 22Z', 'M39 13L56 8L47 16ZM39 27L56 32L47 24Z', 'M16 8H34V16H16ZM16 24H34V32H16ZM10 8H16V32H10Z'],
   jkommando: ['M36 15H74Q92 16 96 12Q92 27 72 26H36Z', 'M42 19H72V22H42Z', 'M10 16H32V26H10ZM32 11H36V30H32Z'],
+  famas: ['M6 15L30 13H68L74 17V23H52L46 25H8Z', 'M34 15H62V20H34Z', 'M74 17H96V20H74ZM30 7H60V10H56V13H52V10H38V13H34V10H30ZM50 23H58L60 35H52ZM30 23H37L35 33H28Z'],
+  fnfal: ['M2 17L24 14H66V22H28L6 28Z', 'M40 16H62V20H40Z', 'M66 16H99V19H66ZM46 22H55L57 35H48ZM32 22H39L35 33H28ZM36 10H50V14H36Z'],
+  mp7: ['M28 11H72V23H28Z', 'M34 13H62V18H34Z', 'M72 14H84V18H72ZM46 23H54V39H46ZM62 23H68V31H62ZM12 13H28V16H16V26H12Z'],
+  mp5: ['M20 13H70V22H50L46 24H20Z', 'M52 15H68V20H52Z', 'M70 15H86V18H70ZM46 22H54Q56 31 62 36L55 38Q48 31 46 22ZM30 22H37L34 33H27ZM4 14H20V17H8V25H4ZM36 9H42V13H36Z'],
+  sm1014: ['M3 17L28 13H60V22H32L8 31Z', 'M38 15H56V20H38Z', 'M60 14H97V18H60ZM60 19H90V23H60ZM34 22H41L38 33H31Z'],
+  m40: ['M3 16L30 15H66V22H38L32 31H24L26 24L5 31Z', 'M40 17H62V20H40Z', 'M66 16H99V19H66ZM32 7H58V12H32ZM38 12H42V15H38ZM50 12H54V15H50Z'],
+  kunai: ['M44 12L96 20L44 28L52 20Z', 'M52 18.5H82V21.5H52Z', 'M20 17H46V23H20ZM6 20a7 7 0 1 0 14 0a7 7 0 1 0-14 0ZM10 20a3 3 0 1 0 6 0a3 3 0 1 0-6 0Z'],
+  tanto: ['M36 16H84L96 17L86 25H36Z', 'M42 18H80V20H42Z', 'M8 17H32V25H8ZM32 12H36V30H32Z'],
+  kukri: ['M34 18Q58 6 76 12Q94 18 96 34Q82 24 66 25Q48 28 34 24Z', 'M40 18Q62 10 78 15Q62 15 42 21Z', 'M8 17H34V25H8ZM4 15H9V27H4Z'],
+  stiletto: ['M36 18L88 19L98 20L88 21L36 23Z', 'M40 19.5H84V20.8H40Z', 'M12 17H34V25H12ZM34 10H37V31H34ZM8 19H12V23H8Z'],
   mantis: ['M40 18Q70 0 96 8Q72 10 66 20Q58 30 44 27Z', 'M50 18Q66 7 84 8Q66 13 58 22Z', 'M12 30L36 18L43 27L20 38ZM8 31a5 5 0 1 0 10 0a5 5 0 1 0-10 0Z'],
 };
 
@@ -67,25 +77,51 @@ const svg = (body: string, cls = 'wicon', viewBox = '0 0 100 40', w = 96, h = 38
 
 let patternSeq = 0;
 
+/** заливка по стилю скина; pattern смещает и поворачивает узор */
+function skinFill(
+  [a, b]: [string, string], style?: PatternStyle, glow = b, pattern?: number,
+): { defs: string; fill: string } {
+  const t = pattern === undefined ? null : patternTransform(pattern);
+  const look = style ?? (t ? 'carbon' : 'solid');
+  if (look === 'solid' && !t) return { defs: '', fill: a };
+  const id = `pat${++patternSeq}`;
+  const turn = t ? ((t.rotation * 180) / Math.PI).toFixed(1) : '0';
+  if (look === 'gradient' || look === 'gold') {
+    const stops = look === 'gold' ? [a, glow, b, a, glow] : [a, b, glow];
+    const shift = t ? ` translate(${(t.offsetX - 0.5).toFixed(3)} ${(t.offsetY - 0.5).toFixed(3)})` : '';
+    return {
+      defs: `<defs><linearGradient id="${id}" gradientTransform="rotate(${turn} .5 .5)${shift}">` +
+        stops.map((c, i) => `<stop offset="${i / (stops.length - 1)}" stop-color="${c}"/>`).join('') +
+        `</linearGradient></defs>`,
+      fill: `url(#${id})`,
+    };
+  }
+  const art: Record<'solid' | 'neon' | 'dragon' | 'carbon', string> = {
+    solid: `<circle cx="8" cy="8" r="5" fill="${b}"/>`,
+    neon: `<path d="M-2 12L6 4L10 12L18 4" fill="none" stroke="${b}" stroke-width="2.5"/><path d="M0 15H16" stroke="${glow}" stroke-width="1.2"/>`,
+    dragon: `<path d="M0 8Q4 0 8 8Q12 0 16 8M-4 16Q0 8 4 16Q8 8 12 16Q16 8 20 16" fill="none" stroke="${b}" stroke-width="2"/>` +
+      `<circle cx="8" cy="5" r="1.6" fill="${glow}"/>`,
+    carbon: `<path d="M0 0H8V8H0ZM8 8H16V16H8Z" fill="${b}" opacity=".7"/><path d="M0 12H6" stroke="${glow}"/>`,
+  };
+  const move = t ? `translate(${(t.offsetX * 16).toFixed(2)} ${(t.offsetY * 16).toFixed(2)}) ` : '';
+  return {
+    defs: `<defs><pattern id="${id}" width="16" height="16" patternUnits="userSpaceOnUse" ` +
+      `patternTransform="${move}rotate(${turn})"><rect width="16" height="16" fill="${a}"/>${art[look]}</pattern></defs>`,
+    fill: `url(#${id})`,
+  };
+}
+
 /** pattern — тот же номер 0–999, что и на 3D-модели */
 export function weaponIcon(
   weapon: WeaponId, colors: [string, string] = ['#8a8f9c', '#c3c8d4'], pattern?: number,
+  style?: PatternStyle, glow?: string,
 ): string {
   const [body, accent, dark] = SHAPES[weapon];
-  let defs = '';
-  let fill = colors[0];
-  if (pattern !== undefined) {
-    const t = patternTransform(pattern);
-    const id = `pat${++patternSeq}`;
-    defs = `<defs><pattern id="${id}" width="16" height="16" patternUnits="userSpaceOnUse" ` +
-      `patternTransform="translate(${(t.offsetX * 16).toFixed(2)} ${(t.offsetY * 16).toFixed(2)}) rotate(${((t.rotation * 180) / Math.PI).toFixed(1)})">` +
-      `<rect width="16" height="16" fill="${colors[0]}"/><rect width="5" height="16" fill="${colors[1]}"/></pattern></defs>`;
-    fill = `url(#${id})`;
-  }
+  const { defs, fill } = skinFill(colors, style, glow, pattern);
   return svg(
     defs +
     `<path d="${dark}" fill="#1c1b26" stroke="#8d86a8" stroke-width=".6" fill-rule="evenodd"/>` +
-    `<path d="${body}" fill="${fill}" stroke="#0008" stroke-width=".8"/><path d="${accent}" fill="${colors[1]}"/>`,
+    `<path d="${body}" fill="${fill}" stroke="#0008" stroke-width=".8"/><path d="${accent}" fill="${glow ?? colors[1]}"/>`,
   );
 }
 
@@ -107,12 +143,14 @@ export function charmIcon(id: CharmId, size = 28): string {
 
 function itemArt(s: Skin, pattern?: number): string {
   const [a, b] = s.colors;
-  if (s.weapon) return weaponIcon(s.weapon, s.colors, pattern);
+  if (s.weapon) return weaponIcon(s.weapon, s.colors, pattern, s.style, s.glow);
+  if (s.caseId) return caseIcon(CASES.find((c) => c.id === s.caseId)!);
   if (s.fragment) {
     return svg(`<path d="M46 2l18 12-6 24-20-6-4-18Z" fill="${a}" stroke="${b}" stroke-width="1.5"/><path d="M46 2l-2 20 14 16M44 22l-10-8" fill="none" stroke="${b}" opacity=".6"/>`);
   }
   if (s.kind === 'gloves') {
-    return svg(`<path d="M30 38V20L24 12l4-3 8 7V5h5v11h2V3h5v13h2V5h5v12h2V9h5v19l-6 10Z" fill="${a}" stroke="${b}"/><path d="M34 24h22M34 29h20" stroke="${b}" stroke-width="2"/>`);
+    const { defs, fill } = skinFill(s.colors, s.style, s.glow, pattern);
+    return svg(`${defs}<path d="M30 38V20L24 12l4-3 8 7V5h5v11h2V3h5v13h2V5h5v12h2V9h5v19l-6 10Z" fill="${fill}" stroke="${b}"/><path d="M34 24h22M34 29h20" stroke="${s.glow ?? b}" stroke-width="2"/>`);
   }
   if (s.kind === 'agent') {
     return svg(`<circle cx="50" cy="13" r="10" fill="${a}"/><path d="M28 40q2-18 22-18t22 18Z" fill="${a}"/><path d="M40 28h20v12H40Z" fill="${b}"/><path d="M43 11h14v5H43Z" fill="${b}"/>`);
@@ -146,9 +184,13 @@ function modeArt(m: ModeDef): string {
     `<path d="M0 100V62H30V46H62V70H150V52H180V64H220V100Z" fill="${b}" opacity=".45"/>${figures}</svg>`;
 }
 
-const card = (s: Skin, extra: string, pattern?: number): string =>
-  `<div class="card" data-rarity="${s.rarity}" style="--r:${RARITY_COLORS[s.rarity]}"><b>${skinTitle(s)}</b>` +
-  `<small>${s.rarity}${pattern === undefined ? '' : ` · паттерн ${formatPattern(pattern)}`}</small>${itemArt(s, pattern)}${extra}</div>`;
+const card = (s: Skin, extra: string, item?: Item): string =>
+  `<div class="card" data-rarity="${s.rarity}" style="--r:${RARITY_COLORS[s.rarity]}">` +
+  `<b>${item ? itemTitle(item) : skinTitle(s)}</b>` +
+  `<small>${s.rarity}${s.style ? ` · ${PATTERN_STYLE_LABELS[s.style]}` : ''}` +
+  `${item?.pattern === undefined ? '' : ` · паттерн ${formatPattern(item.pattern)}`}</small>` +
+  (item?.stattrak ? `<small style="color:#ff8a1f">StatTrak: ${item.kills ?? 0}</small>` : '') +
+  `${itemArt(s, item?.pattern)}${extra}</div>`;
 
 const passText = (r: PassReward): string =>
   r.caseId ? `${CASES.find((c) => c.id === r.caseId)!.name} (в инвентарь)` : r.gold ? `${r.gold} Gold` : `${r.silver} Silver`;
@@ -168,7 +210,7 @@ function drawCrosshair(el: HTMLElement, c: Crosshair): void {
     (c.dot ? line(-t / 2, -t / 2, t, t) : '');
 }
 
-type SettingsTab = 'game' | 'video' | 'controls' | 'sound';
+type SettingsTab = 'game' | 'video' | 'controls' | 'sound' | 'stats';
 type InventoryTab = 'weapons' | 'cases' | 'fragments' | 'charms';
 type PauseView = 'main' | 'settings' | 'side';
 
@@ -600,7 +642,7 @@ export class UI {
     }
     const skin = getSkin(item.skinId)!;
     this.charmModal.innerHTML =
-      `<div class="box"><h2>Брелок на ${skinTitle(skin)}</h2>${itemArt(skin, item.pattern)}` +
+      `<div class="box"><h2>Брелок на ${itemTitle(item)}</h2>${itemArt(skin, item.pattern)}` +
       (item.charm
         ? `<p>${charmIcon(item.charm)} Сейчас: ${CHARMS[item.charm].name}</p><button data-act="detach">Снять</button>`
         : '<p>Брелок не надет</p>') +
@@ -622,7 +664,7 @@ export class UI {
     if (!result) return;
     const { skin, item } = result;
     this.revealModal.innerHTML =
-      `<div class="box"><h2>Создано из фрагментов</h2>${card(skin, '', item.pattern)}` +
+      `<div class="box"><h2>Создано из фрагментов</h2>${card(skin, '', item)}` +
       `<button data-close>Забрать</button></div>`;
     this.revealModal.hidden = false;
   }
@@ -635,7 +677,7 @@ export class UI {
     this.picker.innerHTML =
       `<div class="box"><h2>Куда наклеить?</h2>` +
       (targets.length
-        ? targets.map((i) => `<button data-uid="${i.uid}">${skinTitle(getSkin(i.skinId)!)} (${i.stickers?.length ?? 0}/${MAX_STICKERS})</button>`).join('')
+        ? targets.map((i) => `<button data-uid="${i.uid}">${itemTitle(i)} (${i.stickers?.length ?? 0}/${MAX_STICKERS})</button>`).join('')
         : '<p>Сначала получите скин на оружие.</p>') +
       `<button>Отмена</button></div>`;
     this.picker.hidden = false;
@@ -685,6 +727,7 @@ export class UI {
       controls: ['УПРАВЛЕНИЕ', range('sensitivity', 'Чувствительность камеры', 0.2, 3, 0.1, s.sensitivity) +
         `<div class="set-row">Расположение и размер кнопок<button data-layout>Изменить</button></div>`],
       sound: ['ЗВУК', range('volume', 'Громкость', 0, 1, 0.1, s.volume)],
+      stats: ['СТАТИСТИКА', this.statsPage()],
     };
 
     const html =
@@ -697,6 +740,16 @@ export class UI {
     const inPause = this.pauseMenu.querySelector('.pause-settings');
     if (inPause) inPause.innerHTML = html;
     this.applyCrosshair();
+  }
+
+  private statsPage(): string {
+    const s = this.eco.data.stats;
+    const row = (label: string, value: string | number) => `<div class="set-row">${label}<b>${value}</b></div>`;
+    const weapons = (Object.entries(s.weaponKills) as [WeaponId, number][]).sort((a, b) => b[1] - a[1]);
+    return row('K/D', kdRatio(s).toFixed(2)) + row('Убийства / смерти', `${s.kills} / ${s.deaths}`) +
+      row('Матчи', s.matches) + row('Победы / поражения', `${s.wins} / ${s.losses}`) +
+      `<h3>Убийства по оружию</h3>` +
+      (weapons.length ? weapons.map(([id, n]) => row(WEAPONS[id].name, n)).join('') : '<p>Пока нет</p>');
   }
 
   private bindSettings(root: HTMLElement): void {
@@ -778,6 +831,7 @@ export class UI {
     document.querySelectorAll<HTMLElement>('#side-switch [data-side]').forEach((b) =>
       b.classList.toggle('active', b.dataset.side === d.side));
     this.renderLevelBlock();
+    this.renderSettings();
 
     this.renderCases();
     this.renderInventory();
@@ -850,7 +904,7 @@ export class UI {
       actions += `<button data-act="dismantle" data-id="${item.uid}">` +
         `${this.dismantleArmed === item.uid ? 'Точно разобрать?' : `Разобрать (+${DISMANTLE_YIELD} фрагм.)`}</button>`;
     }
-    return card(s, `<div class="attachments">${stickers}${charm}</div>${actions}`, item.pattern);
+    return card(s, `<div class="attachments">${stickers}${charm}</div>${actions}`, item);
   }
 
   private renderInventory(): void {
@@ -932,7 +986,10 @@ export class UI {
       this.spinning = false;
       close.disabled = false;
       const pattern = item.pattern === undefined ? '' : `, паттерн ${formatPattern(item.pattern)}`;
-      label.textContent = `${skinTitle(skin)} (${skin.rarity}${pattern})`;
+      const st = item.stattrak ? 'ST ' : '';
+      label.textContent = skin.caseId
+        ? `${skin.name}: добавлен в инвентарь`
+        : `${st}${skinTitle(skin)} (${skin.rarity}${pattern})`;
       label.style.color = RARITY_COLORS[skin.rarity];
     }, 5100);
   }
