@@ -35,8 +35,8 @@
         <div>
           <b id="nickname">Player</b>
           <div class="rank">
-            <span id="level">76</span>
-            <div><small id="xp-text">533 / 5060</small><div class="xp"><i id="xp-fill"></i></div></div>
+            <span id="level">1</span>
+            <div><small id="xp-text">0 / 1000</small><div class="xp"><i id="xp-fill"></i></div></div>
           </div>
         </div>
       </div>
@@ -62,10 +62,10 @@
 
       <aside class="right">
         <div class="events scroll">
-          <div class="pass"><b>FREE PASS</b><span>ур. <span id="pass-level">12</span></span></div>
+          <div class="pass"><b>FREE PASS</b><span>ур. <span id="pass-level">1</span></span></div>
           <div class="daily">
             <h3>СОБЫТИЯ</h3>
-            <button id="btn-daily" disabled>Ежедневная награда</button>
+            <button id="btn-daily">Ежедневная награда</button>
             <button id="bonus-start">Забрать стартовый бонус</button>
             <button id="bonus-match">Награды за матчи</button>
           </div>
@@ -76,33 +76,16 @@
     </section>
 
     <section id="tab-inventory" class="panel sheet scroll" hidden><h2>Инвентарь</h2><div id="inventory" class="grid"></div></section>
-    <section id="tab-cases" class="panel sheet scroll" hidden><h2>Кейсы</h2><div id="cases" class="grid"></div></section>
+    <section id="tab-cases" class="panel sheet scroll" hidden><h2>Магазин</h2><div id="cases" class="grid"></div></section>
     <section id="tab-market" class="panel sheet scroll" hidden>
       <div class="filters">
         <select id="f-rarity" aria-label="Редкость"></select>
-        <select id="f-weapon" aria-label="Оружие"></select>
+        <select id="f-weapon" aria-label="Тип предмета"></select>
         <span>Комиссия продажи 20%</span>
       </div>
       <div id="market" class="grid"></div>
     </section>
-    <section id="tab-settings" class="panel sheet scroll" hidden>
-      <h2>Настройки</h2>
-      <label>Чувствительность камеры <input id="set-sens" type="range" min="0.5" max="2" step="0.1" value="1" /></label>
-    </section>
-
-    <div id="mode-menu" class="modal" hidden>
-      <div class="box">
-        <h2>Выберите режим</h2>
-        <button class="pick active" data-pick="tdm">Командный бой</button>
-        <button class="pick" data-pick="defuse">Закладка бомбы</button>
-        <button class="pick" data-pick="arms">Гонка вооружений</button>
-      </div>
-    </div>
-    <div hidden>
-      <button class="mode" data-mode="tdm"></button>
-      <button class="mode" data-mode="defuse"></button>
-      <button class="mode" data-mode="arms"></button>
-    </div>
+    <section id="tab-settings" class="panel sheet scroll" hidden></section>
   </main>
 
   <div id="roulette" class="modal" hidden>
@@ -158,23 +141,6 @@
         else setTimeout(function () { $('splash').classList.add('done'); }, 200);
       }
       requestAnimationFrame(step);
-
-      var mode = 'tdm';
-      $('btn-mode').onclick = function () { $('mode-menu').hidden = false; };
-      $('mode-menu').onclick = function (e) {
-        var pick = e.target.closest('.pick');
-        if (pick) {
-          mode = pick.dataset.pick;
-          $('mode-name').textContent = pick.textContent;
-          document.querySelectorAll('.pick').forEach(function (b) { b.classList.toggle('active', b === pick); });
-        }
-        if (pick || e.target === this) this.hidden = true;
-      };
-      $('btn-play').onclick = function () { document.querySelector('.mode[data-mode="' + mode + '"]').click(); };
-      $('plus-silver').onclick = $('plus-gold').onclick = function () {
-        var start = $('bonus-start');
-        (start.disabled ? $('bonus-match') : start).click();
-      };
     })();
   </script>
   <script type="module" src="/src/main.ts"></script>
