@@ -1,4 +1,6 @@
 export type Team = 'ally' | 'enemy';
+/** сторона игрока: террористы или спецназ */
+export type Side = 'T' | 'CT';
 export type GameMode = 'tdm' | 'defuse' | 'duel' | 'arms' | 'allies';
 
 export type GunId =
@@ -119,6 +121,10 @@ export interface Skin {
   weapon?: WeaponId;
   /** только для агентов */
   head?: Headgear;
+  /** только для агентов: за какую сторону играет */
+  side?: Side;
+  /** только для агентов: балаклава под головным убором */
+  mask?: boolean;
 }
 
 export interface Item {
@@ -126,6 +132,10 @@ export interface Item {
   skinId: string;
   /** id стикеров на оружии, максимум 4 */
   stickers?: string[];
+  /** паттерн 0–999: смещение и поворот узора */
+  pattern?: number;
+  /** брелок на оружии */
+  charm?: CharmId;
 }
 
 export interface CaseDef {
@@ -164,12 +174,39 @@ export interface Crosshair {
   dot: boolean;
 }
 
+/** кнопки боя, которые можно двигать в редакторе управления */
+export const HUD_BUTTONS = {
+  'joy-zone': 'Джойстик',
+  'btn-fire': 'Огонь (правый)',
+  'btn-fire-left': 'Огонь (левый)',
+  'btn-aim': 'Прицел',
+  'btn-jump': 'Прыжок',
+  'btn-reload': 'Перезарядка',
+  'btn-knife': 'Нож / оружие',
+  'btn-inspect': 'Осмотр',
+  'btn-use': 'Бомба',
+  'btn-buy': 'Закупка',
+} as const;
+export type HudButtonId = keyof typeof HUD_BUTTONS;
+
+export interface ButtonLayout {
+  /** центр кнопки в долях ширины и высоты экрана (0–1) */
+  x: number;
+  y: number;
+  /** множитель размера */
+  scale: number;
+}
+export type HudLayout = Partial<Record<HudButtonId, ButtonLayout>>;
+export const LAYOUT_SCALE = { min: 0.6, max: 1.8 } as const;
+
 export interface Settings {
   sensitivity: number;
   crosshair: Crosshair;
   detail: Quality;
   resolution: Quality;
   volume: number;
+  /** пустой объект = расположение из CSS */
+  layout: HudLayout;
 }
 
 export const RESOLUTION_PRESETS: Record<Quality, { pixelRatio: number; drawDistance: number }> = {
@@ -193,13 +230,111 @@ export interface SaveData {
   knife: KnifeId;
   /** uid или пустая строка */
   gloves: string;
-  agent: string;
+  /** выбранная сторона (персонаж в лобби и в матче) */
+  side: Side;
+  /** сторона -> uid агента */
+  agents: Partial<Record<Side, string>>;
   startClaimed: boolean;
   pendingSilver: number;
   pendingGold: number;
   xp: number;
   passClaimed: number[];
-  freeCases: Record<string, number>;
+  /** кейсы и стикер-паки в инвентаре: id -> количество */
+  cases: Record<string, number>;
   lastDaily: string;
+  /** использованные промокоды */
+  promoUsed: string[];
+  /** уровни, за которые награда уже забрана */
+  levelClaimed: number[];
+  /** брелки, не надетые на оружие: id -> количество */
+  charms: Partial<Record<CharmId, number>>;
+  fragments: Record<Rarity, number>;
+  pendingFragments: Partial<Record<Rarity, number>>;
   settings: Settings;
 }
+
+// ---------- стороны ----------
+export interface SideDef {
+  id: Side;
+  name: string;
+  short: string;
+  color: string;
+  /** задача в режимах с бомбой */
+  bombTask: string;
+  /** рукава и перчатки от первого лица по умолчанию */
+  sleeve: string;
+  glove: string;
+}
+
+export const SIDES: Record<Side, SideDef> = {
+  T: { id: 'T', name: 'Террористы', short: 'T', color: '#f2b84b', bombTask: 'заложите бомбу',
+    sleeve: '#b4552f', glove: '#26231f' },
+  CT: { id: 'CT', name: 'Спецназ', short: 'CT', color: '#8fb0ff', bombTask: 'защитите точки и разминируйте бомбу',
+    sleeve: '#26334f', glove: '#3d3a30' },
+};
+
+export const otherSide = (s: Side): Side => (s === 'T' ? 'CT' : 'T');
+/** сторона команды 'ally' / 'enemy' относительно выбора игрока */
+export const sideOfTeam = (team: Team, player: Side): Side => (team === 'ally' ? player : otherSide(player));
+
+// ---------- анимации ножей ----------
+/** flip: бабочка, ring: прокрутка на кольце, dual: две руки, toss: взмах и подброс */
+export type KnifeAnim = 'flip' | 'ring' | 'dual' | 'toss';
+export const KNIFE_ANIMS: Record<KnifeId, KnifeAnim> = {
+  butterfly: 'flip', karambit: 'ring', daggers: 'dual',
+  m9: 'toss', sting: 'toss', mantis: 'toss', jkommando: 'toss',
+};
+/** длительность в секундах */
+export const ANIM_TIME = { draw: 0.6, attack: 0.4, inspect: 3.2 } as const;
+
+// ---------- брелки ----------
+export type CharmId = 'dice' | 'skull' | 'star' | 'snowflake' | 'bullet' | 'heart' | 'crown';
+export type CharmShape = 'cube' | 'sphere' | 'star' | 'crystal' | 'capsule' | 'heart' | 'crown';
+
+export interface CharmDef {
+  id: CharmId;
+  name: string;
+  rarity: Rarity;
+  shape: CharmShape;
+  colors: [string, string];
+  /** цена в Gold */
+  price: number;
+}
+
+export const CHARMS: Record<CharmId, CharmDef> = {
+  dice: { id: 'dice', name: 'Кубик', rarity: 'Uncommon', shape: 'cube', colors: ['#f4f4f5', '#dc2626'], price: 15 },
+  bullet: { id: 'bullet', name: 'Патрон', rarity: 'Uncommon', shape: 'capsule', colors: ['#d4a017', '#8a6a25'], price: 15 },
+  snowflake: { id: 'snowflake', name: 'Снежинка', rarity: 'Rare', shape: 'crystal', colors: ['#bae6fd', '#ffffff'], price: 35 },
+  heart: { id: 'heart', name: 'Сердце', rarity: 'Epic', shape: 'heart', colors: ['#ec4899', '#fbcfe8'], price: 90 },
+  skull: { id: 'skull', name: 'Черепок', rarity: 'Legendary', shape: 'sphere', colors: ['#e7e5e4', '#1c1917'], price: 250 },
+  star: { id: 'star', name: 'Звезда', rarity: 'Arcane', shape: 'star', colors: ['#ff4b42', '#fde047'], price: 700 },
+  crown: { id: 'crown', name: 'Корона', rarity: 'Nameless', shape: 'crown', colors: ['#ffb020', '#fff3c4'], price: 2500 },
+};
+
+// ---------- фрагменты ----------
+export const CRAFT_COST = 10;
+/** фрагментов за разбор одного скина */
+export const DISMANTLE_YIELD = 3;
+
+// ---------- награды, промокоды ----------
+export interface Reward {
+  gold?: number;
+  silver?: number;
+  caseId?: string;
+  skinId?: string;
+  charmId?: CharmId;
+  fragments?: Partial<Record<Rarity, number>>;
+}
+
+export type PromoResult =
+  | { status: 'ok'; reward: Reward }
+  | { status: 'used' | 'unknown' | 'empty' };
+
+// ---------- меню закупки ----------
+export const BUY_COLUMNS: { name: string; slot: Slot }[] = [
+  { name: 'Пистолеты', slot: 'pistol' },
+  { name: 'ПП', slot: 'smg' },
+  { name: 'Винтовки', slot: 'rifle' },
+  { name: 'Тяжёлое', slot: 'shotgun' },
+  { name: 'Снайперские', slot: 'sniper' },
+];
