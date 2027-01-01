@@ -125,6 +125,8 @@ export interface Skin {
   side?: Side;
   /** только для агентов: балаклава под головным убором */
   mask?: boolean;
+  /** не предмет, а фрагмент из фрагмент-кейса */
+  fragment?: boolean;
 }
 
 export interface Item {
@@ -141,7 +143,7 @@ export interface Item {
 export interface CaseDef {
   id: string;
   name: string;
-  group: 'case' | 'box' | 'stickers';
+  group: 'case' | 'box' | 'stickers' | 'fragments';
   price: number;
   currency: Currency;
   /** веса в порядке RARITIES */
@@ -315,6 +317,10 @@ export const CHARMS: Record<CharmId, CharmDef> = {
 export const CRAFT_COST = 10;
 /** фрагментов за разбор одного скина */
 export const DISMANTLE_YIELD = 3;
+/** цена одного фрагмента в Gold: 10 штук не дешевле выручки с любого созданного скина */
+export const FRAGMENT_PRICES: Record<Rarity, number> = {
+  Common: 1, Uncommon: 3, Rare: 6, Epic: 16, Legendary: 50, Arcane: 160, Nameless: 1000,
+};
 
 // ---------- награды, промокоды ----------
 export interface Reward {
