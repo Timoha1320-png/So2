@@ -65,7 +65,7 @@ const CT_SKINS: Skin[] = [
     ['forest', 'Чаща', 'Common', '#3f4a2f', '#8a6a45', '#a3a380', 'solid'],
     ['lava', 'Лава', 'Rare', '#450a0a', '#f97316', '#fde047', 'gradient']),
   ...weapons('awm',
-    ['sport', 'Sport V2', 'Legendary', '#f8fafc', '#dc2626', '#2563eb', 'gradient'],
+    ['sport', 'Sport V2', 'Nameless', '#f8fafc', '#dc2626', '#2563eb', 'gradient'],
     ['sovereign', 'Государь', 'Nameless', '#b45309', '#fde68a', '#fffbeb', 'gold']),
   ...weapons('m40',
     ['arctic', 'Арктика', 'Uncommon', '#e2e8f0', '#38bdf8', '#1e3a8a', 'solid'],
@@ -108,7 +108,7 @@ const OTHER_KNIVES: Skin[] = [
   ...weapons('daggers', ['venom', 'Яд', 'Rare', '#1a2e05', '#a3e635', '#c026d3', 'neon']),
   ...weapons('jkommando', ['night', 'Полночь', 'Uncommon', '#172554', '#60a5fa', '#e0e7ff', 'solid']),
 ];
-const KARAMBIT_GOLD: Skin[] = weapons('karambit', ['gold', 'Gold', 'Arcane', '#a16207', '#facc15', '#fffbeb', 'gold']);
+const KARAMBIT_GOLD: Skin[] = weapons('karambit', ['gold', 'Gold', 'Nameless', '#a16207', '#facc15', '#fffbeb', 'gold']);
 
 // ----- перчатки -----
 const GLOVE_SKINS: Skin[] = [
@@ -120,9 +120,111 @@ const GLOVE_SKINS: Skin[] = [
   gloves('lincoln', 'Президент', 'Nameless', '#422006', '#ffb020', '#fff3c4', 'gold'),
 ];
 
-/** 50 скинов, которые выпадают из кейсов и создаются из фрагментов */
+// ----- новая коллекция: 65 скинов (по два на каждый ствол) -----
+const AURORA_CT: Skin[] = [
+  ...weapons('m4', ['cyber', 'Киберпанк', 'Epic', '#1b0b3a', '#ff2bd6', '#22e4ff', 'neon', true],
+    ['chameleon', 'Хамелеон', 'Legendary', '#10b981', '#7c3aed', '#f59e0b', 'gradient', true]),
+  ...weapons('m4a1', ['wyvern', 'Виверна', 'Arcane', '#03120e', '#34d399', '#fde047', 'dragon', true],
+    ['glacier', 'Ледник', 'Rare', '#1d4ed8', '#a5f3fc', '#ffffff', 'gradient']),
+  ...weapons('m16', ['royal', 'Королевское золото', 'Legendary', '#854d0e', '#fde047', '#fffbeb', 'gold'],
+    ['matrix', 'Матрица', 'Uncommon', '#03140a', '#22c55e', '#bbf7d0', 'neon']),
+  ...weapons('famas', ['prism', 'Призма', 'Epic', '#f43f5e', '#6366f1', '#2dd4bf', 'gradient'],
+    ['stealth', 'Стелс', 'Common', '#111827', '#374151', '#38bdf8', 'carbon']),
+  ...weapons('usp', ['synthwave', 'Synthwave', 'Epic', '#2e1065', '#f472b6', '#fbbf24', 'neon'],
+    ['lagoon', 'Лагуна', 'Uncommon', '#0f766e', '#67e8f9', '#fef9c3', 'gradient']),
+  ...weapons('fiveseven', ['hologram', 'Голограмма', 'Legendary', '#818cf8', '#f9a8d4', '#a7f3d0', 'gradient', true],
+    ['graphite', 'Графит', 'Common', '#27272a', '#52525b', '#f97316', 'carbon']),
+  ...weapons('mp7', ['plasma', 'Плазма', 'Rare', '#0b1026', '#38bdf8', '#e879f9', 'neon'],
+    ['sunrise', 'Рассвет', 'Uncommon', '#f97316', '#f43f5e', '#fde68a', 'gradient']),
+  ...weapons('mp5', ['hydra', 'Гидра', 'Legendary', '#04232b', '#14b8a6', '#f0abfc', 'dragon', true],
+    ['mint', 'Мята', 'Common', '#6ee7b7', '#ecfdf5', '#0d9488', 'gradient']),
+  ...weapons('sm1014', ['reactor', 'Реактор', 'Epic', '#1a2e05', '#a3e635', '#facc15', 'neon'],
+    ['brass', 'Латунь', 'Rare', '#92400e', '#fcd34d', '#fef3c7', 'gold']),
+  ...weapons('awm', ['ryujin', 'Рюдзин', 'Arcane', '#0c1445', '#ef4444', '#fde047', 'dragon', true],
+    ['spectrum', 'Спектр', 'Epic', '#06b6d4', '#a855f7', '#f97316', 'gradient', true]),
+  ...weapons('m40', ['cyberfrost', 'Кибермороз', 'Rare', '#082f49', '#7dd3fc', '#ffffff', 'neon'],
+    ['forged', 'Кованый карбон', 'Uncommon', '#18181b', '#3f3f46', '#a3e635', 'carbon']),
+];
+const AURORA_T: Skin[] = [
+  ...weapons('akr', ['dragonfire', 'Пламя дракона', 'Arcane', '#1c0500', '#f97316', '#fde047', 'dragon', true],
+    ['neonrider', 'Neon Rider', 'Legendary', '#12002b', '#f0abfc', '#22d3ee', 'neon', true]),
+  ...weapons('akr12', ['chameleon', 'Хамелеон', 'Epic', '#84cc16', '#0ea5e9', '#c026d3', 'gradient', true],
+    ['forge', 'Кузница', 'Rare', '#1c1917', '#ea580c', '#fbbf24', 'carbon']),
+  ...weapons('val', ['void', 'Пустота', 'Arcane', '#05010f', '#7c3aed', '#f472b6', 'neon', true],
+    ['sakura', 'Сакура', 'Rare', '#831843', '#f9a8d4', '#fff1f2', 'gradient']),
+  ...weapons('fnfal', ['pharaoh', 'Фараон', 'Legendary', '#713f12', '#facc15', '#1e40af', 'gold'],
+    ['swamp', 'Топь', 'Common', '#365314', '#65a30d', '#a16207', 'carbon']),
+  ...weapons('g22', ['cyber', 'Кибер', 'Epic', '#0a0a0a', '#fde047', '#06b6d4', 'neon'],
+    ['sunset', 'Закат', 'Uncommon', '#7c2d12', '#fb7185', '#fbbf24', 'gradient']),
+  ...weapons('tec9', ['serpent', 'Змей', 'Legendary', '#052e16', '#4ade80', '#fef08a', 'dragon', true],
+    ['rusty', 'Медь', 'Common', '#9a3412', '#fdba74', '#431407', 'gold']),
+  ...weapons('mac10', ['arcade', 'Аркада', 'Rare', '#312e81', '#f43f5e', '#4ade80', 'neon'],
+    ['bubblegum', 'Бабл-гам', 'Uncommon', '#f472b6', '#a5b4fc', '#fef9c3', 'gradient']),
+  ...weapons('deagle', ['dragonking', 'Король драконов', 'Arcane', '#2a0a0a', '#fbbf24', '#ef4444', 'dragon', true],
+    ['opal', 'Опал', 'Epic', '#5eead4', '#c4b5fd', '#fbcfe8', 'gradient', true]),
+  ...weapons('mallard', ['toxic', 'Кислотный', 'Rare', '#14210a', '#bef264', '#e879f9', 'neon'],
+    ['walnut', 'Орех', 'Common', '#5b3a1e', '#a9714b', '#d6a75c', 'solid']),
+];
+/** нож с собственным названием на готовой модели */
+const namedKnife = (base: WeaponId, baseName: string, row: Row): Skin => ({ ...weapons(base, row)[0], baseName });
+const BLADES: Skin[] = [
+  ...weapons('kunai', ['aurora', 'Аврора', 'Epic', '#064e3b', '#a78bfa', '#67e8f9', 'gradient', true]),
+  ...weapons('tanto', ['carbonred', 'Красный карбон', 'Rare', '#111111', '#b91c1c', '#f87171', 'carbon']),
+  ...weapons('daggers', ['chameleon', 'Хамелеон', 'Legendary', '#22c55e', '#3b82f6', '#ec4899', 'gradient', true]),
+  ...weapons('kukri', ['dragonscale', 'Чешуя дракона', 'Legendary', '#3b0764', '#22d3ee', '#fde047', 'dragon', true]),
+  ...weapons('stiletto', ['cyber', 'Киберпанк', 'Epic', '#0f0326', '#fde047', '#ff2bd6', 'neon']),
+  ...weapons('mantis', ['gilded', 'Позолота', 'Legendary', '#78350f', '#fcd34d', '#fffbeb', 'gold']),
+  ...weapons('sting', ['ocean', 'Океан', 'Rare', '#1e3a8a', '#06b6d4', '#a7f3d0', 'gradient', true]),
+  ...weapons('butterfly', ['neonwing', 'Неоновое крыло', 'Arcane', '#0a0a1a', '#00ffd5', '#ff00aa', 'neon', true]),
+  ...weapons('karambit', ['lore', 'Легенда дракона', 'Arcane', '#422006', '#22c55e', '#fde047', 'dragon', true]),
+  ...weapons('m9', ['rainbow', 'Радуга', 'Legendary', '#ef4444', '#22c55e', '#3b82f6', 'gradient', true]),
+  ...weapons('jkommando', ['graphite', 'Графит', 'Rare', '#1f2937', '#6b7280', '#22d3ee', 'carbon']),
+  namedKnife('kunai', 'Scorpion', ['scorpion', 'Жало', 'Arcane', '#1c1003', '#f59e0b', '#ef4444', 'dragon', true]),
+  namedKnife('karambit', 'Fang', ['fang', 'Клык', 'Legendary', '#f5f5f4', '#dc2626', '#111827', 'gradient']),
+];
+const glove2 = (id: string, glove: GloveModel, name: string, rarity: Rarity, a: string, b: string, glow: string,
+  style: PatternStyle): Skin => ({ ...gloves(glove, name, rarity, a, b, glow, style, true), id: `gloves-${glove}-${id}` });
+const NEW_GLOVES: Skin[] = [
+  glove2('cyber', 'stream', 'Киберпанк', 'Epic', '#1b0b3a', '#ff2bd6', '#22e4ff', 'neon'),
+  glove2('reef', 'stream', 'Риф', 'Rare', '#0d9488', '#fda4af', '#fef08a', 'gradient'),
+  glove2('gold', 'artificer', 'Золотых дел мастер', 'Legendary', '#854d0e', '#fde047', '#fffbeb', 'gold'),
+  glove2('carbon', 'artificer', 'Карбон', 'Uncommon', '#111317', '#3b4252', '#f97316', 'carbon'),
+  glove2('fire', 'dragonglass', 'Огненный дракон', 'Arcane', '#1c0500', '#f97316', '#fde047', 'dragon'),
+  glove2('ice', 'dragonglass', 'Ледяное стекло', 'Epic', '#0c4a6e', '#a5f3fc', '#ffffff', 'gradient'),
+  glove2('chameleon', 'mimicry', 'Хамелеон', 'Legendary', '#10b981', '#7c3aed', '#f59e0b', 'gradient'),
+  glove2('neon', 'mimicry', 'Неон', 'Rare', '#18181b', '#a3e635', '#ec4899', 'neon'),
+  glove2('night', 'firmgrip', 'Ночной дозор', 'Uncommon', '#172554', '#60a5fa', '#e0e7ff', 'carbon'),
+  glove2('sunset', 'firmgrip', 'Закат', 'Rare', '#7c2d12', '#fb7185', '#fbbf24', 'gradient'),
+  glove2('wyrm', 'lincoln', 'Змей', 'Legendary', '#052e16', '#4ade80', '#fde047', 'dragon'),
+  glove2('royal', 'lincoln', 'Регалии', 'Arcane', '#3b0764', '#fbbf24', '#fef9c3', 'gold'),
+];
+
+// ----- Nameless -----
+const NAMELESS: Skin[] = [
+  ...weapons('daggers', ['harmony', 'Harmony', 'Nameless', '#f8fafc', '#18181b', '#eab308', 'gradient']),
+  { id: 'grenade-solar', kind: 'grenade', name: 'Solar', rarity: 'Nameless', colors: ['#d4a017', '#fef3c7'], glow: '#fffbeb', style: 'gold' },
+  ...weapons('g22', ['relic', 'Relic', 'Nameless', '#2a1a0a', '#b7791f', '#fbbf24', 'gold']),
+  ...weapons('usp', ['genesis', 'Genesis', 'Nameless', '#f5f5f5', '#7c3aed', '#22d3ee', 'dragon', true]),
+  ...weapons('mallard', ['progold', 'PRO Gold', 'Nameless', '#a16207', '#facc15', '#fffbeb', 'gold']),
+  ...weapons('deagle', ['aureate', 'Aureate', 'Nameless', '#92400e', '#fbbf24', '#fef3c7', 'gold']),
+  ...weapons('awm', ['treasure', 'Treasure Hunter', 'Nameless', '#5c3d0e', '#d4a017', '#2dd4bf', 'gold']),
+  ...weapons('mac10', ['rubyshadow', 'Ruby Shadow', 'Nameless', '#7f0000', '#ef1c1c', '#111111', 'gradient']),
+  ...weapons('butterfly', ['twilight', 'Twilight', 'Nameless', '#312e81', '#f0abfc', '#fdba74', 'gradient', true]),
+  ...weapons('fnfal', ['leather', 'Leather', 'Nameless', '#18181b', '#cbd5e1', '#38bdf8', 'carbon']),
+  ...weapons('sting', ['mimicry', 'Mimicry', 'Nameless', '#22c55e', '#d946ef', '#22d3ee', 'gradient', true]),
+];
+
+// ----- стартовый нож -----
+export const STARTER_UID = 'starter-knife';
+export const STARTER_KNIFE: Skin = {
+  id: 'knife-starter', kind: 'knife', weapon: 'm9', name: 'Стартовый тактический нож', rarity: 'Common',
+  colors: ['#0d0e12', '#16181e'], glow: '#23262e', style: 'solid', hasPattern: false, starter: true,
+};
+
+/** всё, что выпадает из кейсов и создаётся из фрагментов */
 export const CATALOG: Skin[] = [
   ...CT_SKINS, ...T_SKINS, ...SYNDICATE_KNIVES, ...OTHER_KNIVES, ...KARAMBIT_GOLD, ...GLOVE_SKINS,
+  ...AURORA_CT, ...AURORA_T, ...BLADES, ...NEW_GLOVES, ...NAMELESS,
 ];
 
 /** скины прошлой версии: больше не выпадают, но остаются в сохранениях и на рынке */
@@ -151,6 +253,7 @@ const ARCHIVE: Skin[] = ([
 }));
 
 export const SKINS: Skin[] = [
+  STARTER_KNIFE,
   ...CATALOG,
   ...ARCHIVE,
   ...extras('gloves', ['field', 'Полевые', 'Uncommon', '#57533e', '#a8a29e'], ['claws', 'Царапины', 'Rare', '#1f2937', '#ef4444'],
@@ -177,18 +280,19 @@ export const DEFAULT_AGENTS: Record<Side, Skin> = { T: DEFAULT_AGENT, CT: DEFAUL
 export const PRICES: Record<Rarity, number> = {
   Common: 5, Uncommon: 12, Rare: 30, Epic: 80, Legendary: 250, Arcane: 800, Nameless: 5000,
 };
-const KIND_PRICE: Record<ItemKind, number> = { weapon: 1, knife: 2.5, gloves: 2, agent: 1.5, sticker: 0.5 };
+const KIND_PRICE: Record<ItemKind, number> = { weapon: 1, knife: 2.5, gloves: 2, agent: 1.5, sticker: 0.5, grenade: 1 };
 
 export const getSkin = (id: string): Skin | undefined => SKINS.find((s) => s.id === id);
 
 const KIND_NAMES: Record<ItemKind, string> = {
-  weapon: 'Оружие', knife: 'Нож', gloves: 'Перчатки', agent: 'Агент', sticker: 'Стикер',
+  weapon: 'Оружие', knife: 'Нож', gloves: 'Перчатки', agent: 'Агент', sticker: 'Стикер', grenade: 'Flash',
 };
 /** точное название, например: M4 "Necromancer" */
 export const skinTitle = (s: Skin): string => {
-  if (s.fragment) return `${s.name} ${s.rarity}`;
+  if (s.fragment) return s.rarity === 'Nameless' ? 'Nameless Fragment' : `${s.name} ${s.rarity}`;
+  if (s.starter) return s.name;
   if (s.caseId) return s.name;
-  const base = s.weapon ? WEAPONS[s.weapon].name : s.glove ? GLOVE_NAMES[s.glove] : KIND_NAMES[s.kind];
+  const base = s.baseName ? s.baseName : s.weapon ? WEAPONS[s.weapon].name : s.glove ? GLOVE_NAMES[s.glove] : KIND_NAMES[s.kind];
   return `${base} "${s.name}"`;
 };
 /** название предмета из инвентаря с пометкой StatTrak */
@@ -217,7 +321,7 @@ export function patternTransform(pattern = 0): PatternTransform {
 }
 export const formatPattern = (pattern = 0): string => String(pattern).padStart(3, '0');
 
-export const priceOf = (s: Skin): number => Math.round(PRICES[s.rarity] * KIND_PRICE[s.kind]);
+export const priceOf = (s: Skin): number => s.starter ? 0 : Math.round(PRICES[s.rarity] * KIND_PRICE[s.kind]);
 
 // ---------- кейсы ----------
 /** веса в порядке RARITIES */
@@ -251,8 +355,16 @@ export const CASES: CaseDef[] = [
     { price: 350, weights: KNIFE_WEIGHTS }),
   goldCase('gift', 'Gift Box', pick('awm-sport', 'karambit-gold'), '#b91c1c', '#fef08a', {
     price: 150, weights: GIFT_WEIGHTS,
-    cases: ['caravan', 'oasis', 'storm', 'stickers', 'chameleon', 'division', 'dynasty', 'valor', 'syndicate'],
+    cases: ['caravan', 'oasis', 'storm', 'stickers', 'chameleon', 'division', 'dynasty', 'valor', 'syndicate',
+      'aurora-ct', 'aurora-t', 'blades', 'grip'],
   }),
+  goldCase('aurora-ct', 'Аврора CT', [...ids(AURORA_CT),
+    ...pick('usp-genesis', 'awm-treasure', 'grenade-solar')], '#0e7490', '#f0abfc', { side: 'CT' }),
+  goldCase('aurora-t', 'Аврора T', [...ids(AURORA_T), ...pick('g22-relic', 'deagle-aureate', 'mallard-progold',
+    'mac10-rubyshadow', 'fnfal-leather')], '#7c2d12', '#22d3ee', { side: 'T' }),
+  goldCase('blades', 'Клинки Nameless', [...ids(BLADES), ...pick('daggers-harmony', 'butterfly-twilight',
+    'sting-mimicry', 'karambit-gold')], '#0a0a1a', '#ffb020', { price: 350, weights: [0, 0, 60, 30, 8, 1.9, 0.1] }),
+  goldCase('grip', 'Перчатки мастера', ids(NEW_GLOVES), '#3b0764', '#fbbf24'),
   box('caravan', 'Караванный', pick('m16-winter', 'famas-olive', 'usp-chrome', 'mp5-police', 'sm1014-forest',
     'm4a1-carbon', 'fiveseven-candy', 'm40-arctic', 'm4-samurai', 'usp-frost', 'fiveseven-circuit'), '#a9714b', '#f3d9a4'),
   box('oasis', 'Оазис', pick('akr-dune', 'fnfal-bronze', 'akr12-jungle', 'mac10-toxin', 'val-crimson', 'tec9-hive',
@@ -270,6 +382,7 @@ export const CASES: CaseDef[] = [
 const CASE_RARITY: Record<string, Rarity> = {
   caravan: 'Common', oasis: 'Common', storm: 'Uncommon', stickers: 'Uncommon',
   chameleon: 'Rare', division: 'Rare', dynasty: 'Rare', valor: 'Epic', syndicate: 'Epic',
+  'aurora-ct': 'Rare', 'aurora-t': 'Rare', grip: 'Epic', blades: 'Legendary',
 };
 
 /** «скин», которым выпавший кейс показывается в рулетке и в содержимом */
@@ -362,6 +475,23 @@ const PROMO_CODES: Record<string, Reward> = {
   CRAFTER: { fragments: { Rare: 10, Epic: 10 } },
   ZEROGOLD: { resetGold: true },
 };
+/** свои коды разработчика: ключ — ровно то слово, что ввели, без кодирования */
+const CUSTOM_STORE = 'standvibe-dev-codes';
+export function customPromos(): Record<string, Reward> {
+  try {
+    const data = JSON.parse(localStorage.getItem(CUSTOM_STORE) ?? '{}');
+    return data && typeof data === 'object' ? data : {};
+  } catch {
+    return {};
+  }
+}
+export function saveCustomPromo(word: string, reward: Reward): void {
+  try {
+    localStorage.setItem(CUSTOM_STORE, JSON.stringify({ ...customPromos(), [word.trim()]: reward }));
+  } catch {
+    // приватный режим: сохранить негде
+  }
+}
 /** эти коды можно вводить сколько угодно раз */
 const REPEATABLE_CODES = new Set(['ZEROGOLD']);
 
@@ -386,7 +516,19 @@ const defaultSettings = (): Settings => ({
 const noFragments = (): Record<Rarity, number> =>
   ({ Common: 0, Uncommon: 0, Rare: 0, Epic: 0, Legendary: 0, Arcane: 0, Nameless: 0 });
 
-const fresh = (): SaveData => ({
+/** стартовый нож есть у всех; если в руке нет скина ножа, надет он */
+function ensureStarter(data: SaveData): SaveData {
+  if (!data.items.some((i) => i.uid === STARTER_UID)) {
+    data.items.unshift({ uid: STARTER_UID, skinId: STARTER_KNIFE.id, stickers: [] });
+  }
+  if (!data.equipped[data.knife]) {
+    data.knife = 'm9';
+    data.equipped.m9 ??= STARTER_UID;
+  }
+  return data;
+}
+
+const fresh = (): SaveData => ensureStarter({
   version: 1, gold: 0, silver: 0, items: [], equipped: {}, knife: 'karambit', gloves: '',
   side: 'CT', agents: {},
   startClaimed: false, pendingSilver: 0, pendingGold: 0,
@@ -508,7 +650,7 @@ function load(): SaveData {
       if (pending) pendingFragments[r] = pending;
     }
 
-    return {
+    return ensureStarter({
       version: 1,
       gold: num(d.gold),
       silver: num(d.silver),
@@ -532,7 +674,7 @@ function load(): SaveData {
       fragments,
       pendingFragments,
       stats: cleanStats(d.stats),
-    };
+    });
   } catch {
     return fresh();
   }
@@ -672,7 +814,7 @@ export class Economy {
     this.data.gold += r.gold ?? 0;
     this.data.silver += r.silver ?? 0;
     if (r.caseId) this.data.cases[r.caseId] = this.ownedCount(r.caseId) + 1;
-    if (r.skinId && getSkin(r.skinId)) this.data.items.push(newItem(r.skinId));
+    if (r.skinId && getSkin(r.skinId) && !getSkin(r.skinId)!.starter) this.data.items.push(newItem(r.skinId));
     if (r.charmId) this.addCharm(r.charmId);
     for (const rarity of RARITIES) this.data.fragments[rarity] += r.fragments?.[rarity] ?? 0;
   }
@@ -696,6 +838,9 @@ export class Economy {
   redeemPromo(input: string): PromoResult {
     const code = input.trim().toUpperCase();
     if (!code) return { status: 'empty' };
+    // сначала свои коды; регистр букв не важен
+    const own = Object.entries(customPromos()).find(([word]) => word.toUpperCase() === code);
+    if (own) return this.redeemReward(`DEV:${code}`, own[1]);
     if (!Object.prototype.hasOwnProperty.call(PROMO_CODES, code)) return { status: 'unknown' };
     const reward = PROMO_CODES[code];
     if (!REPEATABLE_CODES.has(code)) return this.redeemReward(code, reward);
@@ -783,7 +928,7 @@ export class Economy {
   // ---------- рынок (только Gold) ----------
   buy(skinId: string): boolean {
     const s = getSkin(skinId);
-    if (!s || !this.spend(priceOf(s), 'gold')) return false;
+    if (!s || s.starter || !this.spend(priceOf(s), 'gold')) return false;
     this.data.items.push(newItem(s.id));
     this.commit();
     return true;
@@ -791,13 +936,13 @@ export class Economy {
 
   sellValue(skinId: string): number {
     const s = getSkin(skinId);
-    return s ? Math.max(1, Math.floor(priceOf(s) * (1 - MARKET_FEE))) : 0;
+    return s && !s.starter ? Math.max(1, Math.floor(priceOf(s) * (1 - MARKET_FEE))) : 0;
   }
 
   /** Снимает предмет с экипировки и убирает из инвентаря, брелок возвращается в коллекцию */
   private removeItem(uid: string): Item | undefined {
     const index = this.data.items.findIndex((i) => i.uid === uid);
-    if (index < 0) return undefined;
+    if (index < 0 || uid === STARTER_UID) return undefined;
     const [item] = this.data.items.splice(index, 1);
     const weapon = getSkin(item.skinId)?.weapon;
     if (weapon && this.data.equipped[weapon] === uid) delete this.data.equipped[weapon];
@@ -806,6 +951,7 @@ export class Economy {
       if (this.data.agents[side] === uid) delete this.data.agents[side];
     }
     if (item.charm) this.addCharm(item.charm);
+    ensureStarter(this.data);
     return item;
   }
 
@@ -823,7 +969,7 @@ export class Economy {
   dismantle(uid: string): boolean {
     const found = this.find(uid);
     const skin = found && getSkin(found.skinId);
-    if (!skin || skin.kind === 'sticker') return false;
+    if (!skin || skin.starter || skin.kind === 'sticker') return false;
     this.removeItem(uid);
     this.data.fragments[skin.rarity] += DISMANTLE_YIELD;
     this.commit();
