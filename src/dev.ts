@@ -1,6 +1,6 @@
 // Меню разработчика: 5 быстрых нажатий на аватар в лобби -> ключ -> создание промокодов.
 // Сам ключ в коде не хранится: здесь только зашифрованная им подпись.
-import { CASES, SKINS, rewardLabel, skinTitle } from './economy';
+import { CASES, SKINS, rewardLabel, saveCustomPromo, skinTitle } from './economy';
 import type { Economy } from './economy';
 import { CHARMS, RARITIES } from './types';
 import type { CharmId, PromoResult, Reward } from './types';
@@ -74,11 +74,8 @@ export async function redeemCode(eco: Economy, input: string): Promise<PromoResu
   const raw = input.replace(/\s+/g, '');
   if (raw.startsWith(PREFIX)) {
     const data = await readShareCode(raw);
-    return data ? eco.redeemReward(`DEV:${data.n}`, data.r) : { status: 'unknown' };
+    return data ? eco.redeemReward(`DEV:${normalize(data.n)}`, data.r) : { status: 'unknown' };
   }
-  const name = normalize(input);
-  const codes = localCodes();
-  if (Object.prototype.hasOwnProperty.call(codes, name)) return eco.redeemReward(`DEV:${name}`, codes[name]);
   return eco.redeemPromo(input);
 }
 
@@ -133,7 +130,7 @@ export function initDevMenu(eco: Economy): void {
     const select = (id: string, list: [string, string][]) => `<select id="${id}">${options(list)}</select>`;
     modal.innerHTML =
       `<div class="box"><h2>Новый промокод</h2>` +
-      field('dev-name', 'Название', `<input id="dev-name" maxlength="24" autocomplete="off" autocapitalize="characters" placeholder="MYCODE">`) +
+      field('dev-name', 'Название', `<input id="dev-name" maxlength="24" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="mycode">`) +
       field('dev-gold', 'Gold', number('dev-gold')) +
       field('dev-silver', 'Silver', number('dev-silver')) +
       field('dev-case', 'Кейс', select('dev-case', CASES.map((c) => [c.id, c.name]))) +
@@ -166,8 +163,8 @@ export function initDevMenu(eco: Economy): void {
   }
 
   async function create(): Promise<void> {
-    const name = normalize(value('dev-name'));
-    if (!/^[A-ZА-ЯЁ0-9_-]{3,24}$/.test(name)) return void say('Название: 3–24 буквы или цифры без пробелов');
+    const name = value('dev-name');
+    if (!/^[A-Za-zА-Яа-яЁё0-9_-]{3,24}$/.test(name)) return void say('Название: 3–24 буквы или цифры без пробелов');
     const reward: Reward = {};
     if (amount('dev-gold')) reward.gold = amount('dev-gold');
     if (amount('dev-silver')) reward.silver = amount('dev-silver');
@@ -179,7 +176,9 @@ export function initDevMenu(eco: Economy): void {
     if (!signKey) return showLogin();
 
     const share = await makeShareCode(signKey, name, reward);
-    saveCodes({ ...localCodes(), [name]: reward });
+    // убираем прежний код с тем же словом в другом регистре и сохраняем слово как введено
+    saveCodes(Object.fromEntries(Object.entries(localCodes()).filter(([word]) => normalize(word) !== normalize(name))));
+    saveCustomPromo(name, reward);
     showEditor();
     el('dev-out').value = share;
     say(`Готово: ${name} = ${rewardLabel(reward)}`);
