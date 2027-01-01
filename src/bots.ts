@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { DEFAULT_AGENT, SKINS } from './economy';
-import type { GameMap } from './map';
-import { WEAPONS } from './types';
-import type { Skin, Team, WeaponId } from './types';
+import { DEFAULT_AGENTS, SKINS } from './economy';
+import type { BombSite, GameMap } from './map';
+import { WEAPONS, otherSide, sideOfTeam } from './types';
+import type { GameMode, Side, Skin, Team, WeaponId } from './types';
 
 export interface Actor {
   team: Team;
@@ -141,9 +141,93 @@ export function buildProp(weapon: WeaponId): THREE.Group {
   return g;
 }
 
+// ---------- стороны ----------
+/** T всегда начинают на юге (z > 0), CT — на севере, рядом с точками закладки */
+export const spawnPoints = (map: GameMap, side: Side): THREE.Vector3[] =>
+  side === 'T' ? map.spawns.ally : map.spawns.enemy;
+
+export const spawnFor = (map: GameMap, side: Side, slot: number): THREE.Vector3 => {
+  const list = spawnPoints(map, side);
+  return list[slot % list.length];
+};
+
+/** поворот фигуры лицом к противнику */
+export const facingOf = (side: Side): number => (side === 'T' ? Math.PI : 0);
+
+/** какая команда атакует (ставит бомбу) при выбранной стороне игрока */
+export const attackingTeam = (player: Side): Team => (player === 'T' ? 'ally' : 'enemy');
+
+/** слоты союзников: слот 2 в ряду спавна занимает игрок */
+export const allySlot = (i: number): number => (i < 2 ? i : i + 1);
+
+const LOADOUTS: Record<Side, WeaponId[]> = {
+  T: ['akr', 'akr', 'akr12', 'val', 'mac10'],
+  CT: ['m4', 'm4', 'm4a1', 'm16', 'mac10'],
+};
+export const botWeapon = (side: Side, mode: GameMode): WeaponId => {
+  // снайпер иногда встречается только там, где нет закупки по раундам
+  if (mode === 'tdm' && Math.random() < 0.1) return 'awm';
+  const list = LOADOUTS[side];
+  return list[Math.floor(Math.random() * list.length)];
+};
+
+// ---------- задачи ботов по режимам ----------
+export interface BotPlan {
+  mode: GameMode;
+  map: GameMap;
+  /** все участники, включая игрока */
+  actors: Actor[];
+  /** команда, которая ставит бомбу */
+  attackers: Team;
+  targetSite: BombSite;
+  planted: THREE.Vector3 | null;
+}
+
+/** точка на кольце вокруг center, своя для каждого номера бота */
+const around = (center: THREE.Vector3, index: number, radius: number): THREE.Vector3 => {
+  const a = index * 2.4;
+  return new THREE.Vector3(center.x + Math.cos(a) * radius, 0, center.z + Math.sin(a) * radius);
+};
+
+const flatDistance = (a: THREE.Vector3, b: THREE.Vector3) => Math.hypot(a.x - b.x, a.z - b.z);
+
+/** Куда идти боту без видимой цели. null — свободное патрулирование (TDM, гонка) */
+export function botGoal(bot: Bot, plan: BotPlan): THREE.Vector3 | null {
+  const { mode, map, planted } = plan;
+
+  if (mode === 'duel') {
+    // пара расходится по двум флангам и сходится в центре
+    const lane = bot.index % 2 ? 4 : -4;
+    const depth = bot.side === 'T' ? 2 : -1;
+    return new THREE.Vector3(lane, 0, depth);
+  }
+  if (mode !== 'defuse' && mode !== 'allies') return null;
+
+  const attacking = bot.team === plan.attackers;
+  if (planted) {
+    if (attacking) return around(planted, bot.index, 5); // держим бомбу
+    const mates = plan.actors.filter((a) => a.alive && a.team === bot.team && a instanceof Bot);
+    const closest = mates.every((a) => a === bot || flatDistance(a.pos, planted) >= flatDistance(bot.pos, planted));
+    return closest ? planted.clone() : around(planted, bot.index, 3.5); // один разминирует, остальные прикрывают
+  }
+  if (attacking) {
+    // первый идёт прямо на точку (он и ставит), остальные рядом
+    return bot.index === 0 ? plan.targetSite.center.clone() : around(plan.targetSite.center, bot.index, 2.5);
+  }
+  // оборона делится между A и B
+  return around(map.sites[bot.index % map.sites.length].center, bot.index, 2.5);
+}
+
 // ---------- бот ----------
 const eye = (a: Actor) => a.pos.clone().setY(a.pos.y + 1.5);
-const AGENTS = [DEFAULT_AGENT, ...SKINS.filter((s) => s.kind === 'agent')];
+const AGENTS: Record<Side, Skin[]> = {
+  T: [DEFAULT_AGENTS.T, ...SKINS.filter((s) => s.kind === 'agent' && s.side === 'T')],
+  CT: [DEFAULT_AGENTS.CT, ...SKINS.filter((s) => s.kind === 'agent' && s.side === 'CT')],
+};
+const BOT_NAMES: Record<Side, string[]> = {
+  T: ['Варан', 'Шакал', 'Беркут', 'Скорпион', 'Кобра', 'Гриф'],
+  CT: ['Барс', 'Сокол', 'Рысь', 'Филин', 'Лис', 'Ястреб'],
+};
 
 export class Bot implements Actor {
   mesh: THREE.Group;
@@ -154,6 +238,8 @@ export class Bot implements Actor {
   kills = 0;
   respawn = 0;
   target: Actor | null = null;
+  readonly side: Side;
+  readonly name: string;
 
   private rig: AgentRig;
   private shownWeapon: WeaponId | null = null;
@@ -169,8 +255,11 @@ export class Bot implements Actor {
   private stuck = 0;
   private strafe = 1;
 
-  constructor(public team: Team, public index: number, look?: Skin) {
-    this.rig = buildAgent(look ?? AGENTS[(index + (team === 'enemy' ? 3 : 0)) % AGENTS.length], team);
+  constructor(public team: Team, public index: number, side: Side = sideOfTeam(team, 'CT'), look?: Skin) {
+    this.side = side;
+    this.name = BOT_NAMES[side][index % BOT_NAMES[side].length];
+    this.weapon = side === 'T' ? 'akr' : 'm4';
+    this.rig = buildAgent(look ?? AGENTS[side][index % AGENTS[side].length], team);
     this.mesh = this.rig.group;
     this.pos = this.mesh.position;
     this.mesh.userData.bot = this;
@@ -195,7 +284,7 @@ export class Bot implements Actor {
     this.wander.copy(at);
     this.shots = 0;
     this.reloading = 0;
-    this.mesh.rotation.y = at.z > 0 ? Math.PI : 0;
+    this.mesh.rotation.y = facingOf(this.side);
     this.showWeapon();
   }
 
@@ -285,7 +374,9 @@ export class Bot implements Actor {
       const d = Math.hypot(dx, dz) || 1;
       this.mesh.rotation.y = Math.atan2(dx, dz);
 
-      const cover = this.hp < 45 || this.reloading > 0 ? this.findCover(world, t) : null;
+      // спецназ осторожнее, террористы давят
+      const retreatHp = this.side === 'CT' ? 55 : 35;
+      const cover = this.hp < retreatHp || this.reloading > 0 ? this.findCover(world, t) : null;
       if (cover) this.moveTo(world, cover, dt);
       else if (w.melee || d > w.range * 0.7) this.moveTo(world, t.pos, dt);
       else {
@@ -311,12 +402,15 @@ export class Bot implements Actor {
       let goal = world.goal(this);
       if (!goal) {
         if (this.pos.distanceTo(this.wander) < 1.5) {
-          const points = [...world.map.covers, ...world.map.spawns.ally, ...world.map.spawns.enemy];
+          // патруль смещён в сторону спавна противника
+          const enemySide = spawnPoints(world.map, otherSide(this.side));
+          const points = [...world.map.covers, ...enemySide, ...enemySide];
           this.wander.copy(points[Math.floor(Math.random() * points.length)]);
         }
         goal = this.wander;
       }
-      if (this.pos.distanceTo(goal) > 0.8) this.moveTo(world, goal, dt);
+      if (flatDistance(this.pos, goal) > 0.8) this.moveTo(world, goal, dt);
+      else this.mesh.rotation.y = facingOf(this.side); // на позиции смотрим в сторону атаки
     }
   }
 }
