@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { DEFAULT_AGENTS, SKINS } from './economy';
+import { shuffleMap } from './map';
 import type { BombSite, GameMap } from './map';
 import { WEAPONS, otherSide, sideOfTeam } from './types';
 import type { GameMode, Side, Skin, Team, WeaponId } from './types';
@@ -160,8 +161,15 @@ export const spawnFor = (map: GameMap, side: Side, slot: number): THREE.Vector3 
 /** поворот фигуры лицом к противнику */
 export const facingOf = (side: Side): number => (side === 'T' ? Math.PI : 0);
 
-/** какая команда атакует (ставит бомбу) при выбранной стороне игрока */
-export const attackingTeam = (player: Side): Team => (player === 'T' ? 'ally' : 'enemy');
+/**
+ * Какая команда атакует (ставит бомбу) при выбранной стороне игрока.
+ * main.ts вызывает это ровно один раз на старте матча, до первого спавна,
+ * поэтому здесь же выбирается случайная карта.
+ */
+export const attackingTeam = (player: Side): Team => {
+  shuffleMap();
+  return player === 'T' ? 'ally' : 'enemy';
+};
 
 /** слоты союзников: слот 2 в ряду спавна занимает игрок */
 export const allySlot = (i: number): number => (i < 2 ? i : i + 1);
@@ -176,6 +184,26 @@ export const botWeapon = (side: Side, mode: GameMode): WeaponId => {
   const list = LOADOUTS[side];
   return list[Math.floor(Math.random() * list.length)];
 };
+
+// ---------- сложность (под телефон) ----------
+export const BOT_SKILL = {
+  /** задержка перед первым выстрелом по новой цели, секунды */
+  reactionMin: 0.7,
+  reactionMax: 0.9,
+  /** шанс попадания: вплотную, падение на метр, пределы */
+  hitBase: 0.52,
+  hitPerMeter: 0.011,
+  hitMin: 0.08,
+  hitMax: 0.45,
+  meleeHit: 0.65,
+  /** разлёт трассера при промахе, метры */
+  missSpread: 3.2,
+  /** было 0.5 урона оружия и 2.5 интервала; урон и темп ниже на 30% */
+  damage: 0.5 * 0.7,
+  damageCap: 60 * 0.7,
+  interval: 2.5 / 0.7,
+  minInterval: 0.25 / 0.7,
+} as const;
 
 // ---------- задачи ботов по режимам ----------
 export interface BotPlan {
@@ -203,24 +231,25 @@ export function botGoal(bot: Bot, plan: BotPlan): THREE.Vector3 | null {
 
   if (mode === 'duel') {
     // пара расходится по двум флангам и сходится в центре
-    const lane = bot.index % 2 ? 4 : -4;
+    const lane = bot.index % 2 ? 8 : -8;
     const depth = bot.side === 'T' ? 2 : -1;
     return new THREE.Vector3(lane, 0, depth);
   }
   if (mode !== 'defuse' && mode !== 'allies') return null;
 
   const attacking = bot.team === plan.attackers;
+  const mates = plan.actors.filter((a): a is Bot => a.alive && a.team === bot.team && a instanceof Bot);
   if (planted) {
-    if (attacking) return around(planted, bot.index, 5); // держим бомбу
-    const mates = plan.actors.filter((a) => a.alive && a.team === bot.team && a instanceof Bot);
+    if (attacking) return around(planted, bot.index, 5); // T держат бомбу
     const closest = mates.every((a) => a === bot || flatDistance(a.pos, planted) >= flatDistance(bot.pos, planted));
     return closest ? planted.clone() : around(planted, bot.index, 3.5); // один разминирует, остальные прикрывают
   }
   if (attacking) {
-    // первый идёт прямо на точку (он и ставит), остальные рядом
-    return bot.index === 0 ? plan.targetSite.center.clone() : around(plan.targetSite.center, bot.index, 2.5);
+    // T: младший из живых идёт прямо на точку (он и ставит), остальные прикрывают рядом
+    const carrier = mates.every((a) => a.index >= bot.index);
+    return carrier ? plan.targetSite.center.clone() : around(plan.targetSite.center, bot.index, 3);
   }
-  // оборона делится между A и B
+  // CT: оборона делится между A и B
   return around(map.sites[bot.index % map.sites.length].center, bot.index, 2.5);
 }
 
@@ -260,6 +289,8 @@ export class Bot implements Actor {
   private reloading = 0;
   private stuck = 0;
   private strafe = 1;
+  private repath = 0;
+  private cover: THREE.Vector3 | null = null;
 
   constructor(public team: Team, public index: number, side: Side = sideOfTeam(team, 'CT'), look?: Skin) {
     this.side = side;
@@ -290,6 +321,10 @@ export class Bot implements Actor {
     this.wander.copy(at);
     this.shots = 0;
     this.reloading = 0;
+    this.cooldown = 0;
+    this.stuck = 0;
+    this.repath = 0;
+    this.cover = null;
     this.mesh.rotation.y = facingOf(this.side);
     this.showWeapon();
   }
@@ -303,7 +338,10 @@ export class Bot implements Actor {
       const d = a.pos.distanceTo(this.pos);
       if (d < dist && world.map.lineOfSight(from, eye(a))) { best = a; dist = d; }
     }
-    if (best && best !== this.target) this.reaction = 0.4 + Math.random() * 0.5;
+    if (best && best !== this.target) {
+      const { reactionMin, reactionMax } = BOT_SKILL;
+      this.reaction = reactionMin + Math.random() * (reactionMax - reactionMin);
+    }
     this.target = best;
   }
 
@@ -316,12 +354,17 @@ export class Bot implements Actor {
   }
 
   private moveTo(world: BotWorld, goal: THREE.Vector3, dt: number): void {
-    if (this.lastGoal.distanceTo(goal) > 2 || !this.path.length) {
+    // путь пересчитываем не каждый кадр: на iPhone это заметно
+    if (this.lastGoal.distanceTo(goal) > 2 || (!this.path.length && this.repath <= 0)) {
+      this.repath = 0.5;
       this.lastGoal.copy(goal);
       this.path = world.map.findPath(this.pos, goal);
     }
     const next = this.path[0];
-    if (!next) return;
+    if (!next) {
+      this.wander.copy(this.pos); // дальше не пройти: в патруле выберем новую точку
+      return;
+    }
     const dx = next.x - this.pos.x;
     const dz = next.z - this.pos.z;
     const d = Math.hypot(dx, dz);
@@ -361,7 +404,9 @@ export class Bot implements Actor {
   private act(dt: number, world: BotWorld): void {
     this.cooldown -= dt;
     this.think -= dt;
-    if (this.think <= 0) {
+    this.repath -= dt;
+    const tick = this.think <= 0;
+    if (tick) {
       this.think = 0.2;
       this.pickTarget(world);
       if (Math.random() < 0.15) this.strafe *= -1;
@@ -382,7 +427,8 @@ export class Bot implements Actor {
 
       // спецназ осторожнее, террористы давят
       const retreatHp = this.side === 'CT' ? 55 : 35;
-      const cover = this.hp < retreatHp || this.reloading > 0 ? this.findCover(world, t) : null;
+      if (tick) this.cover = this.hp < retreatHp || this.reloading > 0 ? this.findCover(world, t) : null;
+      const cover = this.cover;
       if (cover) this.moveTo(world, cover, dt);
       else if (w.melee || d > w.range * 0.7) this.moveTo(world, t.pos, dt);
       else {
@@ -393,16 +439,22 @@ export class Bot implements Actor {
 
       this.reaction -= dt;
       if (this.reaction <= 0 && this.cooldown <= 0 && this.reloading <= 0 && d <= w.range) {
-        this.cooldown = Math.max(w.interval * 2.5, 0.25);
-        const chance = w.melee ? 0.9 : THREE.MathUtils.clamp(0.75 - d * 0.013, 0.15, 0.7);
+        this.cooldown = Math.max(w.interval * BOT_SKILL.interval, BOT_SKILL.minInterval);
+        const chance = w.melee ? BOT_SKILL.meleeHit : THREE.MathUtils.clamp(
+          BOT_SKILL.hitBase - d * BOT_SKILL.hitPerMeter, BOT_SKILL.hitMin, BOT_SKILL.hitMax,
+        );
         const hit = Math.random() < chance;
         if (!w.melee) {
           const end = eye(t);
-          if (!hit) end.x += (Math.random() - 0.5) * 2;
+          if (!hit) {
+            end.x += (Math.random() - 0.5) * BOT_SKILL.missSpread;
+            end.y += (Math.random() - 0.5) * BOT_SKILL.missSpread * 0.4;
+            end.z += (Math.random() - 0.5) * BOT_SKILL.missSpread;
+          }
           world.tracer(eye(this).setY(this.pos.y + 1.2), end);
           if (++this.shots >= w.mag) this.reloading = w.reload;
         }
-        if (hit) world.damage(this, t, Math.min(60, w.damage * w.pellets * 0.5));
+        if (hit) world.damage(this, t, Math.min(BOT_SKILL.damageCap, w.damage * w.pellets * BOT_SKILL.damage));
       }
     } else {
       let goal = world.goal(this);
