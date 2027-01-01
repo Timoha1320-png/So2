@@ -1,8 +1,8 @@
 // Меню разработчика: 5 быстрых нажатий на аватар в лобби -> ключ -> создание промокодов.
 // Сам ключ в коде не хранится: здесь только зашифрованная им подпись.
-import { CASES, SKINS, getSkin, priceDeltaOf, rewardLabel, saveCustomPromo, skinTitle } from './economy';
+import { CASES, SKINS, canStatTrak, getSkin, makeShareCode, priceDeltaOf, rewardLabel, saveCustomPromo, skinTitle } from './economy';
 import type { Economy } from './economy';
-import { CHARMS, RARITIES, STATTRAK_KINDS, STICKER_ART } from './types';
+import { CHARMS, RARITIES, STICKER_ART } from './types';
 import type { CharmId, PromoResult, Reward } from './types';
 
 const PUBLIC_KEY = 'BGQK9JLjDtYrLa0_bdaVyWn0olfqajncZY9KEw6J9ZouOQxQB7mklFCllZYGy_deistpITeVAW56ThBXs2UF3s0';
@@ -178,11 +178,12 @@ export function initDevMenu(eco: Economy): void {
       field('dev-charm', 'Брелок', select('dev-charm', Object.values(CHARMS).map((c) => [c.id, c.name]))) +
       field('dev-rarity', 'Фрагменты', select('dev-rarity', RARITIES.map((r) => [r, r]))) +
       field('dev-count', 'Сколько фрагм.', number('dev-count')) +
-      `<button data-do="create">Создать</button><p id="dev-msg"></p>` +
+      `<button data-do="create">Создать</button>` +
+      `<button data-do="share">Код для друга (SV2)</button><p id="dev-msg"></p>` +
       `<textarea id="dev-out" readonly placeholder="Здесь появится промокод"></textarea>` +
       `<button data-do="copy">Скопировать код</button>` +
       `<h3>Выдать StatTrak</h3>` +
-      field('dev-st', 'Скин', select('dev-st', SKINS.filter((s) => !s.starter && STATTRAK_KINDS.includes(s.kind))
+      field('dev-st', 'Скин', select('dev-st', SKINS.filter(canStatTrak)
         .map((s) => [s.id, `${skinTitle(s)} (${s.rarity})`]))) +
       `<button data-do="give-st">Выдать ST-версию</button><p id="dev-st-msg"></p>` +
       `<h3>Мои коды на этом устройстве</h3>` +
@@ -207,9 +208,7 @@ export function initDevMenu(eco: Economy): void {
     }
   }
 
-  function create(): void {
-    const name = value('dev-name');
-    if (!/^[A-Za-zА-Яа-яЁё0-9_-]{3,24}$/.test(name)) return void say('Название: 3–24 буквы или цифры без пробелов');
+  function formReward(): Reward {
     const reward: Reward = {};
     if (amount('dev-gold')) reward.gold = amount('dev-gold');
     if (amount('dev-silver')) reward.silver = amount('dev-silver');
@@ -217,6 +216,25 @@ export function initDevMenu(eco: Economy): void {
     if (value('dev-skin')) reward.skinId = value('dev-skin');
     if (value('dev-charm')) reward.charmId = value('dev-charm') as CharmId;
     if (value('dev-rarity') && amount('dev-count')) reward.fragments = { [value('dev-rarity')]: amount('dev-count') };
+    return reward;
+  }
+
+  /** короткий код, который работает на чужом телефоне */
+  function share(): void {
+    const reward = formReward();
+    if (!unlocked) return showLogin();
+    const code = makeShareCode(reward);
+    if (!code) return void say('Для SV2 выберите ровно одну награду (название не нужно)');
+    // в коде сумма может округлиться вниз, поэтому показываем то, что получит друг
+    el('dev-out').value = code;
+    const sent = eco.previewCode(code);
+    say(`${code} = ${sent ? rewardLabel(sent) : rewardLabel(reward)}`);
+  }
+
+  function create(): void {
+    const name = value('dev-name');
+    if (!/^[A-Za-zА-Яа-яЁё0-9_-]{3,24}$/.test(name)) return void say('Название: 3–24 буквы или цифры без пробелов');
+    const reward = formReward();
     if (!Object.keys(reward).length) return void say('Выберите, что давать за код');
     if (!unlocked) return showLogin();
 
@@ -252,6 +270,7 @@ export function initDevMenu(eco: Economy): void {
     switch (btn.dataset.do) {
       case 'login': void login(); break;
       case 'create': create(); break;
+      case 'share': share(); break;
       case 'give-st': {
         const id = value('dev-st');
         el<HTMLElement>('dev-st-msg').textContent = id && eco.grantStatTrak(id)
