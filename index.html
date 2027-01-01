@@ -58,11 +58,22 @@
         <button id="btn-friends">Найти друзей</button>
       </aside>
 
-      <div id="hero-zone" aria-label="Персонаж"></div>
+      <div id="hero-zone" aria-label="Персонаж">
+        <div id="side-switch">
+          <button data-side="T" style="--side:#f2b84b">T<small>Террорист</small></button>
+          <button data-side="CT" style="--side:#8fb0ff">CT<small>Спецназ</small></button>
+        </div>
+      </div>
 
       <aside class="right">
         <div class="events scroll">
           <div class="pass"><b>FREE PASS</b><span>ур. <span id="pass-level">1</span></span></div>
+          <div class="levels">
+            <h3>НАГРАДЫ ЗА УРОВНИ<em id="level-badge" hidden></em></h3>
+            <p id="level-next"></p>
+            <button id="level-claim">Забрать</button>
+            <button id="btn-levels">Все награды</button>
+          </div>
           <div class="daily">
             <h3>СОБЫТИЯ</h3>
             <button id="btn-daily">Ежедневная награда</button>
@@ -70,12 +81,13 @@
             <button id="bonus-match">Награды за матчи</button>
           </div>
         </div>
+        <button id="btn-promo">ПРОМОКОДЫ</button>
         <button id="btn-mode">ВЫБЕРИТЕ РЕЖИМ<small id="mode-name">Командный бой</small></button>
         <button id="btn-play">ИГРАТЬ</button>
       </aside>
     </section>
 
-    <section id="tab-inventory" class="panel sheet scroll" hidden><h2>Инвентарь</h2><div id="inventory" class="grid"></div></section>
+    <section id="tab-inventory" class="panel sheet scroll" hidden><h2>Инвентарь</h2><div id="inventory"></div></section>
     <section id="tab-cases" class="panel sheet scroll" hidden><h2>Магазин</h2><div id="cases" class="grid"></div></section>
     <section id="tab-market" class="panel sheet scroll" hidden>
       <div class="filters">
@@ -116,8 +128,13 @@
     <button id="btn-use" class="act" hidden>Установить</button>
     <button id="btn-buy" hidden>Закупка</button>
     <button id="btn-exit">Выйти</button>
-    <div id="buy-menu" class="scroll" hidden></div>
+    <div id="buy-menu" hidden></div>
   </div>
+
+  <!-- меню боя вне #hud: внутри него касания не превращаются в клики -->
+  <button id="btn-pause" aria-label="Меню" hidden>☰</button>
+  <aside id="pause-menu" hidden></aside>
+  <div id="layout-editor" hidden></div>
 
   <div id="result" class="modal" hidden>
     <div class="box">
