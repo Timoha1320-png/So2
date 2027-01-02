@@ -431,7 +431,7 @@ function buildScope(parent: THREE.Object3D, y: number, z: number, length: number
   const glass = glassLens();
   const front = z - length / 2;
   const back = z + length / 2;
-  add(parent, cyl(0.02, length), metal, 0, y, z, Math.PI / 2);
+  add(parent, cyl(0.016, length), metal, 0, y, z, Math.PI / 2);
   add(parent, cyl(0.031, 0.055, 0.021), metal, 0, y, front, -Math.PI / 2);
   add(parent, cyl(0.026, 0.045, 0.021), metal, 0, y, back, Math.PI / 2);
   add(parent, new THREE.CircleGeometry(0.027, 20), glass, 0, y, front - 0.029).rotation.y = Math.PI;
@@ -630,6 +630,17 @@ function buildStarterKnife(body: THREE.Group): void {
   knifeHandle(body, 0.13);
 }
 
+/** сужение корпусных деталей: ствольная коробка не шире 0.036 */
+const SLIM = 0.4;
+/** толщина труб и стволов */
+const THIN = 0.7;
+/** масштаб оружия и рук от первого лица */
+const VIEW_SCALE = 0.55;
+/** высота центра кольца коллиматора в координатах оружия */
+const SIGHT_Y = 0.1;
+/** винтовки с коллиматором: при прицеливании кольцо встаёт по центру экрана */
+const hasReflex = (id: WeaponId) => WEAPONS[id].slot === 'rifle' && id !== 'm16';
+
 type NewGun = 'p350' | 'ump45' | 'fabm' | 'spas' | 'm60' | 'm110';
 interface GunParts {
   mag: THREE.Group | null;
@@ -650,26 +661,26 @@ function buildNewGun(
   const brass = pbr(0xd4a017, 0.9, 0.3);
   const red = pbr(0xc0262d, 0.2, 0.5);
   const part = (to: THREE.Object3D, mat: THREE.Material, w: number, h: number, d: number, x: number, y: number, z: number, rx = 0) =>
-    add(to, box(w, h, d), mat, x, y, z, rx);
+    add(to, box(Math.max(w * SLIM, 0.004), h, d), mat, x * SLIM, y, z, rx);
   const tube = (to: THREE.Object3D, mat: THREE.Material, r: number, length: number, y: number, z: number, x = 0) =>
-    add(to, new THREE.CylinderGeometry(r, r, length, 10), mat, x, y, z, Math.PI / 2);
+    add(to, new THREE.CylinderGeometry(r * THIN, r * THIN, length, 12), mat, x * SLIM, y, z, Math.PI / 2);
   const grip = () => {
-    part(body, dark, 0.048, 0.12, 0.062, 0, -0.098, 0.065, -0.28);
+    part(body, dark, 0.07, 0.12, 0.05, 0, -0.098, 0.065, -0.28);
     add(body, new THREE.TorusGeometry(0.03, 0.005, 8, 18), dark, 0, -0.065, 0.005).rotation.y = Math.PI / 2;
     add(body, soft(0.008, 0.032, 0.008), steel, 0, -0.058, 0.01, 0.3); // спусковой крючок
   };
   const magazine = (mat: THREE.Material, w: number, h: number, d: number, x: number, y: number, z: number, rx = 0) => {
     mag = new THREE.Group();
     part(mag, mat, w, h, d, x, y, z, rx);
-    mag.userData.at = [x, y, z];
+    mag.userData.at = [x * SLIM, y, z];
     body.add(mag);
     return mag as THREE.Group;
   };
   /** патроны в боковом патронташе дробовика */
   const shells = (x: number) => {
     for (let i = 0; i < 4; i++) {
-      add(body, new THREE.CylinderGeometry(0.011, 0.011, 0.05, 8), red, x, 0.008, 0.04 - i * 0.03);
-      add(body, new THREE.CylinderGeometry(0.012, 0.012, 0.012, 8), brass, x, -0.022, 0.04 - i * 0.03);
+      add(body, new THREE.CylinderGeometry(0.011, 0.011, 0.05, 8), red, x * SLIM, 0.008, 0.04 - i * 0.03);
+      add(body, new THREE.CylinderGeometry(0.012, 0.012, 0.012, 8), brass, x * SLIM, -0.022, 0.04 - i * 0.03);
     }
   };
   body.add(slide);
@@ -714,7 +725,7 @@ function buildNewGun(
       part(body, dark, 0.066, 0.105, 0.02, 0, -0.037, 0.305);
       part(body, brass, 0.012, 0.012, 0.012, 0, 0.05, -0.56);
       grip();
-      shells(-0.046);
+      shells(-0.06);
       return { mag, slide, tip: -0.59, side: 0.039, flash: 1.4, charmZ: -0.1 };
     }
     case 'spas': {
@@ -730,7 +741,7 @@ function buildNewGun(
       part(body, steel, 0.066, 0.05, 0.014, 0, 0.075, 0.12);
       part(body, dark, 0.07, 0.016, 0.07, 0, 0.096, -0.245);
       grip();
-      shells(-0.048);
+      shells(-0.062);
       return { mag, slide, tip: -0.53, side: 0.042, flash: 1.4, charmZ: -0.1 };
     }
     case 'm60': {
@@ -791,43 +802,45 @@ function detailGun(id: GunId, body: THREE.Group, mag: THREE.Group | null, slide:
   const wood = pbr(0x8a4b22, 0.05, 0.45);
   const brass = pbr(0xc9a13b, 0.9, 0.3);
   const b = (m: THREE.Material, w: number, h: number, d: number, y: number, z: number, rx = 0, x = 0, to: THREE.Object3D = body) =>
-    add(to, soft(w, h, d), m, x, y, z, rx);
+    add(to, soft(Math.max(w * SLIM, 0.004), h, d), m, x * SLIM, y, z, rx);
   const c = (m: THREE.Material, r: number, l: number, y: number, z: number, x = 0) =>
-    add(body, cyl(r, l), m, x, y, z, Math.PI / 2);
+    add(body, cyl(r * THIN, l), m, x * SLIM, y, z, Math.PI / 2);
   const ribs = (r: number, from: number, n: number, gap: number) => {
-    for (let i = 0; i < n; i++) add(body, new THREE.TorusGeometry(r, 0.003, 6, 18), steel, 0, 0.02, from - i * gap);
+    for (let i = 0; i < n; i++) add(body, new THREE.TorusGeometry(r * THIN, 0.002, 6, 18), steel, 0, 0.02, from - i * gap);
   };
   const bipod = () => {
-    for (const x of [-1, 1]) add(body, box(0.008, 0.15, 0.008), dark, x * 0.04, -0.06, front - 0.06, 0.25).rotation.z = x * 0.35;
+    for (const x of [-1, 1]) add(body, box(0.008, 0.15, 0.008), dark, x * 0.02, -0.06, front - 0.06, 0.25).rotation.z = x * 0.35;
   };
   const curved = (m: THREE.Material) => {
     const clip = mag?.children[0];
     if (!clip) return;
     clip.clear();
-    for (let i = 0; i < 5; i++) b(m, 0.046, 0.045, 0.07, 0.062 - i * 0.034, -i * i * 0.005, i * 0.13, 0, clip);
+    for (let i = 0; i < 5; i++) b(m, 0.05, 0.042, 0.052, 0.062 - i * 0.034, -i * i * 0.005, i * 0.13, 0, clip);
   };
   const slot = WEAPONS[id].slot;
   if (slot === 'rifle' && id !== 'val') {
     c(steel, 0.007, Math.min(barrel, 0.22), 0.047, front - 0.08);
     b(dark, 0.034, 0.05, 0.03, 0.032, front - 0.16);
   }
-  // коллиматор с голубой линзой там, где нет прицела и ручки
-  if (!GUNS[id][4] && id !== 'm16' && (slot === 'rifle' || slot === 'smg')) {
-    b(dark, 0.046, 0.016, 0.08, 0.064, -0.05);
-    add(body, new THREE.TorusGeometry(0.025, 0.006, 10, 24), dark, 0, 0.097, -0.075);
-    add(body, new THREE.CircleGeometry(0.022, 24), Object.assign(glassLens(), { transparent: true, opacity: 0.45 }), 0, 0.097, -0.075);
+  // коллиматор: открытое кольцо и почти прозрачная линза, обзор не перекрыт
+  if (hasReflex(id)) {
+    add(body, box(0.02, 0.02, 0.05), dark, 0, 0.048, -0.04);
+    add(body, box(0.01, 0.014, 0.012), dark, 0, 0.063, -0.04);
+    add(body, new THREE.TorusGeometry(0.032, 0.0035, 10, 32), dark, 0, SIGHT_Y, -0.04);
+    const lens = Object.assign(glassLens(), { transparent: true, opacity: 0.1, depthWrite: false });
+    add(body, new THREE.CircleGeometry(0.029, 32), lens, 0, SIGHT_Y, -0.04);
   }
   if (slot === 'pistol') for (let i = 0; i < 4; i++) b(dark, 0.052, 0.012, 0.008, -0.052, front + 0.025 + i * 0.015);
   switch (id) {
     case 'akr':
-      b(wood, 0.084, 0.06, 0.17, -0.012, front + 0.09); b(wood, 0.055, 0.032, 0.14, 0.052, front + 0.09);
+      b(wood, 0.084, 0.06, 0.17, -0.012, front + 0.09); b(wood, 0.055, 0.026, 0.14, 0.048, front + 0.09);
       b(wood, 0.062, 0.09, 0.15, -0.027, 0.218); c(dark, 0.01, 0.2, 0.052, front - 0.09); curved(dark); break;
     case 'akr12':
-      b(dark, 0.082, 0.07, 0.2, -0.005, front + 0.1); b(dark, 0.03, 0.014, 0.34, 0.066, -0.14);
+      b(dark, 0.082, 0.07, 0.2, -0.005, front + 0.1); b(dark, 0.03, 0.012, 0.34, 0.049, -0.14);
       c(steel, 0.028, 0.09, 0.02, tip - 0.02); curved(paint); break;
     case 'm4':
-      b(dark, 0.086, 0.086, 0.18, 0, front + 0.09); b(dark, 0.012, 0.07, 0.025, 0.07, front - 0.04, 0.3);
-      b(dark, 0.012, 0.07, 0.012, 0.07, front - 0.015, -0.3); break;
+      b(dark, 0.08, 0.05, 0.18, 0.012, front + 0.09); b(dark, 0.012, 0.04, 0.02, 0.042, front - 0.04, 0.3);
+      b(dark, 0.012, 0.04, 0.012, 0.042, front - 0.015, -0.3); break;
     case 'm4a1': c(dark, 0.034, 0.24, 0.02, tip - 0.08); ribs(0.034, tip + 0.02, 2, 0.2); break;
     case 'm16':
       b(dark, 0.022, 0.018, 0.2, 0.108, -0.08); b(dark, 0.022, 0.06, 0.022, 0.075, -0.17, 0.4);
@@ -837,10 +850,10 @@ function detailGun(id: GunId, body: THREE.Group, mag: THREE.Group | null, slide:
     case 'm40': bipod(); b(wood, 0.084, 0.055, 0.36, -0.035, front + 0.2); b(wood, 0.062, 0.09, 0.15, -0.027, 0.218); break;
     case 'm110': bipod(); b(dark, 0.088, 0.075, 0.24, 0.005, front + 0.13); c(dark, 0.03, 0.17, 0.02, tip - 0.05); break;
     case 'famas':
-      b(paint, 0.026, 0.022, 0.34, 0.12, -0.14); b(paint, 0.026, 0.07, 0.03, 0.085, -0.3, -0.5);
+      b(paint, 0.026, 0.014, 0.34, 0.055, -0.14); b(paint, 0.026, 0.03, 0.03, 0.045, -0.3, -0.5);
       b(paint, 0.08, 0.1, 0.2, -0.02, 0.14); break;
     case 'fnfal': b(wood, 0.084, 0.065, 0.2, -0.008, front + 0.11); b(wood, 0.062, 0.095, 0.15, -0.027, 0.218); break;
-    case 'mp5': add(body, new THREE.TorusGeometry(0.022, 0.006, 8, 18), dark, 0, 0.07, front + 0.02); c(dark, 0.018, 0.2, 0.062, front + 0.08); break;
+    case 'mp5': add(body, new THREE.TorusGeometry(0.014, 0.004, 8, 18), dark, 0, 0.065, front + 0.02); c(dark, 0.018, 0.2, 0.062, front + 0.08); break;
     case 'mp7': b(dark, 0.03, 0.09, 0.035, -0.09, front + 0.03); b(dark, 0.028, 0.012, 0.22, 0.062, -0.05); break;
     case 'mac10': for (const x of [-0.035, 0.035]) c(steel, 0.005, 0.2, -0.005, 0.2, x); b(steel, 0.08, 0.07, 0.008, -0.02, 0.3); break;
     case 'mallard':
@@ -971,15 +984,15 @@ function buildWeapon(id: WeaponId, stickers: string[] = []): Model {
       muzzle = buildFlash(parts.flash);
       muzzle.position.set(0, 0.015, parts.tip - 0.01);
       body.add(muzzle);
-      if (item?.stattrak) screen = buildStatTrak(body, item.kills ?? 0, -parts.side - 0.008, 0.042, 0.03);
+      if (item?.stattrak) screen = buildStatTrak(body, item.kills ?? 0, -parts.side * SLIM - 0.006, 0.042, 0.03);
       stickers.forEach((sid, i) => {
         const color = getSkin(sid)?.colors[0] ?? '#ffffff';
-        add(body, new THREE.CircleGeometry(0.022, 12), lambert(color), -parts.side - 0.002, 0, 0.05 - i * 0.055)
+        add(body, new THREE.CircleGeometry(0.022, 12), lambert(color), -parts.side * SLIM - 0.002, 0, 0.05 - i * 0.055)
           .rotation.y = -Math.PI / 2;
       });
       if (item?.charm) {
         charm = buildCharm(item.charm);
-        charm.position.set(-parts.side - 0.012, -0.025, parts.charmZ);
+        charm.position.set(-parts.side * SLIM - 0.008, -0.025, parts.charmZ);
         body.add(charm);
       }
       break;
@@ -1030,13 +1043,26 @@ function buildWeapon(id: WeaponId, stickers: string[] = []): Model {
       const grip = polymer();
       const tip = id === 'val' ? front - 0.32 : front - barrel;
 
-      add(body, soft(0.075, pistol ? 0.07 : 0.095, len, 0.012), pistol ? dark : paint, 0, pistol ? -0.012 : 0, -len / 2 + 0.1);
-      add(body, cyl(0.0155, barrel), dark, 0, 0.02, front - barrel / 2, Math.PI / 2);
-      if (id === 'mallard') add(body, cyl(0.0155, barrel), dark, 0, -0.014, front - barrel / 2, Math.PI / 2);
+      const receiverEnd = pistol ? front : 0.1 - len * 0.52;
+      if (pistol) {
+        add(body, soft(0.03, 0.04, len, 0.008), dark, 0, -0.004, -len / 2 + 0.1);
+        add(body, cyl(0.0085, barrel), dark, 0, 0.026, front - barrel / 2, Math.PI / 2);
+      } else {
+        // короткая узкая коробка, отдельное цевьё под стволом и газовая трубка над ним с зазором
+        add(body, soft(0.034, 0.062, 0.1 - receiverEnd, 0.007), paint, 0, 0.007, (0.1 + receiverEnd) / 2);
+        add(body, soft(0.03, 0.028, receiverEnd - front, 0.008), paint, 0, -0.008, (receiverEnd + front) / 2);
+        add(body, cyl(0.0085, barrel + receiverEnd - front), dark, 0, 0.022, (receiverEnd + front - barrel) / 2, Math.PI / 2);
+        if (slot !== 'shotgun') {
+          add(body, cyl(0.0055, receiverEnd - front + 0.03), dark, 0, 0.044, (receiverEnd + front - 0.03) / 2, Math.PI / 2);
+          add(body, box(0.014, 0.036, 0.016), dark, 0, 0.032, front - 0.02); // газовый блок
+        }
+        add(body, box(0.022, 0.04, 0.014), dark, 0, 0.004, front + 0.006); // кольцо цевья
+      }
+      if (id === 'mallard') add(body, cyl(0.0085, barrel), dark, 0, -0.004, front - barrel / 2, Math.PI / 2);
       // рукоять, спусковая скоба и крючок
-      add(body, soft(0.05, 0.13, 0.064, 0.016), grip, 0, -0.095, 0.06, -0.25);
-      add(body, new THREE.TorusGeometry(0.028, 0.005, 8, 18), dark, 0, -0.06, 0.002).rotation.y = Math.PI / 2;
-      add(body, soft(0.008, 0.03, 0.008), steel, 0, -0.055, 0.006, 0.3);
+      add(body, soft(0.026, 0.13, 0.048, 0.01), grip, 0, -0.095, 0.06, -0.25);
+      add(body, new THREE.TorusGeometry(0.028, 0.0035, 8, 18), dark, 0, -0.055, 0.002).rotation.y = Math.PI / 2;
+      add(body, soft(0.006, 0.03, 0.007), steel, 0, -0.05, 0.006, 0.3);
 
       if (slot !== 'shotgun') {
         mag = new THREE.Group();
@@ -1046,12 +1072,12 @@ function buildWeapon(id: WeaponId, stickers: string[] = []): Model {
           const at = [0, -0.05 - height / 2, -0.11];
           clip.position.set(at[0], at[1], at[2]);
           clip.rotation.x = tilt;
-          add(clip, soft(0.046, height, depth, 0.008), id === 'akr' ? paint : dark);
-          for (const z of [-depth * 0.22, depth * 0.22]) add(clip, box(0.05, height * 0.75, 0.006), grip, 0, 0, z);
-          add(clip, soft(0.054, 0.016, depth + 0.012), grip, 0, -height / 2, 0);
+          add(clip, soft(0.022, height, depth * 0.75, 0.006), id === 'akr' ? paint : dark);
+          for (const z of [-depth * 0.22, depth * 0.22]) add(clip, box(0.025, height * 0.75, 0.005), grip, 0, 0, z * 0.75);
+          add(clip, soft(0.027, 0.014, depth * 0.75 + 0.01), grip, 0, -height / 2, 0);
           mag.userData.at = at;
         } else {
-          add(clip, box(0.036, 0.11, 0.045), steel, 0, -0.095, 0.06, -0.25); // спрятан в рукояти
+          add(clip, box(0.018, 0.11, 0.036), steel, 0, -0.095, 0.06, -0.25); // спрятан в рукояти
           mag.userData.at = [0, -0.095, 0.06];
         }
         mag.add(clip);
@@ -1060,56 +1086,58 @@ function buildWeapon(id: WeaponId, stickers: string[] = []): Model {
 
       slide = new THREE.Group();
       if (pistol) {
-        add(slide, soft(0.079, 0.036, len, 0.01), paint, 0, 0.036, -len / 2 + 0.1);
-        for (let i = 0; i < 5; i++) add(slide, box(0.082, 0.026, 0.004), dark, 0, 0.038, 0.082 - i * 0.011);
-        for (const x of [-0.014, 0.014]) add(slide, box(0.01, 0.014, 0.012), dark, x, 0.061, 0.075); // целик
-        add(slide, box(0.008, 0.014, 0.012), dark, 0, 0.061, front + 0.02); // мушка
-        add(slide, box(0.004, 0.018, 0.05), grip, -0.0395, 0.04, -0.03); // окно выброса гильз
-        add(body, new THREE.TorusGeometry(0.014, 0.004, 8, 16), steel, 0, 0.022, front - barrel - 0.002);
+        add(slide, soft(0.034, 0.034, len, 0.008), paint, 0, 0.033, -len / 2 + 0.1);
+        for (let i = 0; i < 5; i++) add(slide, box(0.036, 0.024, 0.004), dark, 0, 0.035, 0.082 - i * 0.011);
+        for (const x of [-0.008, 0.008]) add(slide, box(0.006, 0.012, 0.012), dark, x, 0.056, 0.075); // целик
+        add(slide, box(0.005, 0.012, 0.012), dark, 0, 0.056, front + 0.02); // мушка
+        add(slide, box(0.003, 0.016, 0.05), grip, -0.017, 0.037, -0.03); // окно выброса гильз
+        add(body, new THREE.TorusGeometry(0.009, 0.002, 8, 16), steel, 0, 0.026, front - barrel - 0.002);
       } else {
-        add(body, box(0.004, 0.026, 0.11), grip, -0.039, 0.018, -0.08); // окно затвора
-        add(body, box(0.004, 0.016, 0.07), steel, -0.0405, 0.018, -0.08); // сам затвор
-        add(slide, box(0.024, 0.012, 0.014), steel, -0.048, 0.028, -0.11);
-        add(slide, new THREE.SphereGeometry(0.012, 10, 8), steel, -0.062, 0.028, -0.11);
+        add(body, box(0.003, 0.022, 0.09), grip, -0.0175, 0.015, -0.05); // окно затвора
+        add(body, box(0.003, 0.013, 0.06), steel, -0.0185, 0.015, -0.05); // сам затвор
+        add(slide, box(0.018, 0.008, 0.01), steel, -0.024, 0.024, -0.09);
+        add(slide, new THREE.SphereGeometry(0.007, 10, 8), steel, -0.034, 0.024, -0.09);
         // насечки цевья
         for (let i = 0; i < 5 && len > 0.33; i++) {
-          for (const x of [-0.0385, 0.0385]) add(body, box(0.003, 0.03, 0.012), grip, x, -0.014, front + 0.035 + i * 0.026);
+          for (const x of [-0.0155, 0.0155]) add(body, box(0.002, 0.018, 0.01), grip, x, -0.008, front + 0.035 + i * 0.024);
         }
-        if (id !== 'mallard') rail(body, dark, front + 0.02, 0.08, 0.046);
+        if (id !== 'mallard') rail(body, dark, receiverEnd + 0.01, 0.08, 0.036);
       }
       body.add(slide);
 
       // дульный тормоз
       if (long && id !== 'val') {
-        add(body, cyl(0.024, 0.055), dark, 0, 0.02, tip + 0.028, Math.PI / 2);
-        for (let i = 0; i < 3; i++) add(body, new THREE.TorusGeometry(0.024, 0.003, 6, 18), steel, 0, 0.02, tip + 0.01 + i * 0.017);
+        add(body, cyl(0.013, 0.055), dark, 0, 0.022, tip + 0.028, Math.PI / 2);
+        for (let i = 0; i < 3; i++) add(body, new THREE.TorusGeometry(0.013, 0.002, 6, 18), steel, 0, 0.022, tip + 0.01 + i * 0.017);
       }
       muzzle = buildFlash(id === 'val' || id === 'usp' ? 0.5 : ['shotgun', 'sniper'].includes(slot) ? 1.4 : 1);
       muzzle.position.set(0, 0.02, tip - 0.01);
       body.add(muzzle);
 
       if (stock) {
-        add(body, cyl(0.018, 0.08), dark, 0, 0.005, 0.135, Math.PI / 2);
-        add(body, soft(0.058, 0.085, 0.14, 0.018), paint, 0, -0.025, 0.215);
-        add(body, soft(0.064, 0.11, 0.022), grip, 0, -0.03, 0.292);
+        // каркасный приклад: верхняя труба, нижний подкос и затыльник с просветом между ними
+        add(body, cyl(0.009, 0.15), dark, 0, 0.012, 0.17, Math.PI / 2);
+        add(body, soft(0.024, 0.026, 0.085), paint, 0, 0.008, 0.215);
+        add(body, soft(0.018, 0.016, 0.15), paint, 0, -0.04, 0.205, 0.3);
+        add(body, soft(0.028, 0.1, 0.018), grip, 0, -0.025, 0.28);
       }
-      if (scope) buildScope(body, 0.106, -0.08, slot === 'sniper' ? 0.24 : 0.14);
-      else if (!pistol && id !== 'mallard') {
-        add(body, box(0.008, 0.032, 0.012), dark, 0, 0.074, front + 0.03); // мушка
-        for (const x of [-0.012, 0.012]) add(body, box(0.008, 0.022, 0.012), dark, x, 0.07, 0.06);
+      if (scope && slot === 'sniper') buildScope(body, 0.106, -0.08, 0.24);
+      else if (!pistol && id !== 'mallard' && !hasReflex(id)) {
+        add(body, box(0.005, 0.03, 0.01), dark, 0, 0.06, front + 0.03); // мушка
+        for (const x of [-0.008, 0.008]) add(body, box(0.005, 0.02, 0.01), dark, x, 0.052, 0.06);
       }
-      if (id === 'val') add(body, cyl(0.032, 0.3), dark, 0, 0.02, front - 0.17, Math.PI / 2);
-      if (id === 'usp') add(body, cyl(0.022, barrel), dark, 0, 0.02, front - barrel / 2, Math.PI / 2);
-      if (slot === 'shotgun') add(body, soft(0.06, 0.05, 0.16), paint, 0, -0.035, front - 0.12);
+      if (id === 'val') add(body, cyl(0.022, 0.3), dark, 0, 0.022, front - 0.17, Math.PI / 2);
+      if (id === 'usp') add(body, cyl(0.013, barrel), dark, 0, 0.026, front - barrel / 2, Math.PI / 2);
+      if (slot === 'shotgun') add(body, soft(0.028, 0.04, 0.16), paint, 0, -0.03, front - 0.12);
 
-      if (item?.stattrak) screen = buildStatTrak(body, item.kills ?? 0, -0.046, 0.042, 0.03);
+      if (item?.stattrak) screen = buildStatTrak(body, item.kills ?? 0, -0.024, 0.042, 0.03);
       stickers.forEach((sid, i) => {
         const color = getSkin(sid)?.colors[0] ?? '#ffffff';
-        add(body, new THREE.CircleGeometry(0.022, 12), lambert(color), -0.039, 0, 0.04 - i * 0.055).rotation.y = -Math.PI / 2;
+        add(body, new THREE.CircleGeometry(0.022, 12), lambert(color), -0.018, 0, 0.04 - i * 0.055).rotation.y = -Math.PI / 2;
       });
       if (item?.charm) {
         charm = buildCharm(item.charm);
-        charm.position.set(-0.047, -0.025, -0.06);
+        charm.position.set(-0.024, -0.025, -0.06);
         body.add(charm);
       }
     }
@@ -1151,7 +1179,12 @@ let leftArm = new THREE.Group();
 const leftRest = new THREE.Vector3();
 const rightRest = new THREE.Vector3();
 
-const GUN_POS = new THREE.Vector3(0.22, -0.18, -0.45);
+viewModel.scale.setScalar(VIEW_SCALE);
+const GUN_POS = new THREE.Vector3(0.16, -0.17, -0.46);
+/** положение при прицеливании: считается под текущее оружие в buildViewModel */
+const adsPos = new THREE.Vector3();
+/** плавный переход в прицел, 0–1 */
+let adsT = 0;
 /** левая рука, когда она не нужна: под экраном */
 const HIDDEN_HAND = new THREE.Vector3(-0.24, -0.5, 0.05);
 
@@ -1186,10 +1219,12 @@ interface ArmSpec {
   trigger?: boolean;
   /** hook — указательный палец в кольце; relaxed — свободная полусогнутая кисть */
   pose?: 'hook' | 'relaxed';
+  /** куда от запястья уходит локоть (для левой руки x задаётся со своим знаком) */
+  reach?: [number, number, number];
 }
 
 /** кисть в перчатке вокруг рукояти и предплечье в рукаве; начало координат — центр хвата */
-function buildArm({ hand, radius, turn, trigger, pose }: ArmSpec): THREE.Group {
+function buildArm({ hand, radius, turn, trigger, pose, reach }: ArmSpec): THREE.Group {
   const side = playing ? matchSide : eco.data.side;
   const gloves = eco.equippedGloves();
   const glovePattern = eco.data.items.find((i) => i.uid === eco.data.gloves)?.pattern;
@@ -1235,12 +1270,14 @@ function buildArm({ hand, radius, turn, trigger, pose }: ArmSpec): THREE.Group {
     const y = 0.029 - i * 0.019;
     const thick = i === 3 ? 0.0078 : 0.009;
     const r = radius + thick * 0.8;
+    // расслабленная кисть: пальцы вплотную друг к другу
+    const ry = 0.026 - i * 0.0165;
     const hooked = pose === 'hook' && i === 0;
     const points = hooked
       ? [around(20, r + 0.003, y), new THREE.Vector3(hand * 0.028, 0.04, 0.008),
         new THREE.Vector3(hand * 0.008, 0.048, 0.029), new THREE.Vector3(-hand * 0.012, 0.047, 0.028)]
       : pose === 'relaxed'
-        ? [around(20, r + 0.003, y), around(62, r + 0.004, y * 1.15), around(96, r + 0.008, y * 1.3), around(124, r + 0.006, y * 1.4)]
+        ? [around(20, r + 0.002, ry), around(58, r + 0.002, ry), around(92, r + 0.001, ry), around(125, r - 0.003, ry)]
         : trigger && i === 0
       ? [around(20, r + 0.004, y), around(68, r + 0.01, y + 0.012), new THREE.Vector3(hand * 0.012, y + 0.018, -0.046),
         new THREE.Vector3(-hand * 0.004, y + 0.018, -0.05)]
@@ -1249,10 +1286,6 @@ function buildArm({ hand, radius, turn, trigger, pose }: ArmSpec): THREE.Group {
     // накладка на костяшке и на средней фаланге
     const knuckle = around(42, radius + thick * 2, y);
     add(fist, soft(0.012, 0.015, 0.016), guard, knuckle.x, knuckle.y, knuckle.z).rotation.y = hand * 0.75;
-    if (!(trigger && i === 0) && !pose) {
-      const mid = around(112, radius + thick * 1.8, y);
-      add(fist, new THREE.SphereGeometry(0.0055, 8, 6), accent, mid.x, mid.y, mid.z);
-    }
   }
 
   // большой палец обхватывает рукоять с другой стороны
@@ -1260,12 +1293,17 @@ function buildArm({ hand, radius, turn, trigger, pose }: ArmSpec): THREE.Group {
   const base = new THREE.Vector3(hand * (radius + 0.008), 0.022 - low, 0.028);
   const bend = new THREE.Vector3(hand * 0.006, 0.043 - low, radius + 0.012);
   const end = new THREE.Vector3(-hand * (radius + 0.004), 0.045 - low, 0.006);
+  if (pose === 'relaxed') {
+    // большой палец лежит вдоль указательного
+    bend.set(hand * (radius + 0.008), 0.037, 0.004);
+    end.set(hand * radius * 0.7, 0.04, -radius * 0.7);
+  }
   limb(fist, skinPaint, base, bend, 0.012);
   limb(fist, leather, bend, end, 0.0095);
 
   // запястье, ремешок и предплечье: локоть всегда уходит вниз, назад и в свою сторону
   const wrist = new THREE.Vector3(hand * (radius + 0.012), -0.034, 0.03).applyQuaternion(turn);
-  const elbow = wrist.clone().add(new THREE.Vector3(hand * 0.08, -0.17, 0.11));
+  const elbow = wrist.clone().add(reach ? new THREE.Vector3(...reach) : new THREE.Vector3(hand * 0.11, -0.22, 0.14));
   const at = (k: number) => wrist.clone().lerp(elbow, k);
   limb(arm, skinPaint, new THREE.Vector3(hand * (radius + 0.012), -0.012, 0.012).applyQuaternion(turn), at(0.08), 0.029);
   limb(arm, leather, at(0.07), at(0.17), 0.033, 0.035);
@@ -1320,13 +1358,14 @@ function buildViewModel(): void {
     viewModel.add(held);
     return;
   }
+  adsT = 0;
   model = buildWeapon(id, eco.equippedItem(id)?.stickers);
 
   if (id === 'daggers') {
     // каждый кинжал в своей руке
     model.spins.forEach((spin, hand) => {
       const holder = new THREE.Group();
-      holder.position.set(hand ? -0.4 : -0.04, 0.03, 0.12);
+      holder.position.set(hand ? -0.58 : -0.04, 0.03, 0.12);
       spin.rotation.order = 'YXZ';
       const tilt = new THREE.Group();
       tilt.rotation.set(0.25, hand ? -0.35 : 0.45, 0);
@@ -1354,19 +1393,26 @@ function buildViewModel(): void {
     });
     rightRest.set(0, -0.005, hold?.grip ?? 0.08).multiplyScalar(1.2).applyQuaternion(model.group.quaternion);
   } else {
-    rightArm = buildArm({ hand: 1, radius: 0.029, turn: turnX(-0.25), trigger: true });
+    rightArm = buildArm({ hand: 1, radius: 0.02, turn: turnX(-0.25), trigger: true });
     rightRest.set(0, -0.09, 0.062);
   }
-  const free = w.melee || w.slot === 'pistol';
-  leftArm = free
-    ? buildArm({ hand: -1, radius: 0.028, turn: turnX(-0.9), pose: 'relaxed' })
-    : buildArm({ hand: -1, radius: 0.042, turn: UNDER });
-  // общий узел: ставит правый кулак в (0.22, -0.20, -0.36), анимации внутри не смещаются
+  const pistol = w.slot === 'pistol';
+  leftArm = w.melee
+    ? buildArm({ hand: -1, radius: 0.019, turn: turnX(-0.9), pose: 'relaxed' })
+    // пистолет: левая ладонь снизу обнимает пальцы правой
+    : pistol ? buildArm({ hand: -1, radius: 0.033, turn: turnX(-0.35), reach: [-0.16, -0.2, 0.13] })
+      // цевьё: ладонь под стволом, локоть согнут и уведён влево
+      : buildArm({ hand: -1, radius: 0.027, turn: UNDER, reach: [-0.2, -0.17, 0.15] });
+  // общий узел: правый кулак встаёт чуть левее и выше GUN_POS, анимации внутри не смещаются
   const rig = new THREE.Group();
-  rig.position.set(-0.04, 0.03, 0.15).sub(rightRest); // кулак в (0.18, -0.15, -0.30)
-  // свободная левая рука: (-0.24, -0.22, -0.38) от камеры
-  if (free) leftRest.set(-0.42, 0.02, 0.13).sub(rig.position); // (-0.20, -0.16, -0.32)
-  else leftRest.set(0, -0.004, Math.max(-0.22, 0.17 - (GUNS[id as GunId]?.[0] ?? 0.5)));
+  rig.position.set(-0.04, 0.03, 0.15).sub(rightRest);
+  // свободная рука с ножом: около (-0.18, -0.17, -0.40) от камеры
+  if (w.melee) leftRest.set(-0.62, 0, 0.11).sub(rig.position);
+  else if (pistol) leftRest.copy(rightRest).add(new THREE.Vector3(-0.003, -0.017, -0.002));
+  else leftRest.set(0, -0.006, Math.max(-0.22, 0.17 - (GUNS[id as GunId]?.[0] ?? 0.5)));
+  if (!w.melee && hasReflex(id)) {
+    adsPos.set(-VIEW_SCALE * rig.position.x, -VIEW_SCALE * (rig.position.y + SIGHT_Y), -0.34);
+  } else adsPos.set(0.13, -0.155, -0.43);
   rightArm.position.copy(rightRest);
   leftArm.position.copy(leftRest);
   rig.add(model.group, rightArm, leftArm);
@@ -1396,50 +1442,102 @@ const opBall = (parent: THREE.Object3D, mat: THREE.Material, r: number, x: numbe
 const opBox = (parent: THREE.Object3D, mat: THREE.Material, w: number, h: number, d: number, x: number, y: number, z: number) =>
   add(parent, opGeo(`b${w}/${h}/${d}`, () => soft(w, h, d)), mat, x, y, z);
 
-/** заменяет кубическую фигуру из bots.ts на округлого оперативника; ноги и hand остаются для анимации */
-function restyle(root: THREE.Group, team?: Team, glove?: THREE.Material): void {
+/** сужающийся отрезок между двумя точками: штанина, рукав */
+function opSeg(parent: THREE.Object3D, mat: THREE.Material, a: number[], b: number[], r: number, endR: number): THREE.Mesh {
+  const from = new THREE.Vector3(...a);
+  const dir = new THREE.Vector3(...b).sub(from);
+  const len = dir.length();
+  const mesh = add(parent, opGeo(`t${r}/${endR}/${len.toFixed(3)}`, () => new THREE.CylinderGeometry(endR, r, len, 10)), mat);
+  mesh.position.copy(from).addScaledVector(dir, 0.5);
+  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+  return mesh;
+}
+
+interface Uniform { jacket: string; pants: string; vest: string; pouch: string; head: string }
+const UNIFORMS: Record<Side, Uniform> = {
+  CT: { jacket: '#1e2d42', pants: '#1e2d42', vest: '#181c22', pouch: '#232831', head: '#181c22' },
+  T: { jacket: '#2c2a29', pants: '#4a4637', vest: '#7a3b1e', pouch: '#5c2f1a', head: '#6f6750' },
+};
+
+/** заменяет кубическую фигуру из bots.ts на бойца в тактической форме; ноги и hand остаются для анимации */
+function restyle(root: THREE.Group, side: Side, look?: Skin, glove?: THREE.Material): void {
   const meshes = root.children.filter((o): o is THREE.Mesh => o instanceof THREE.Mesh);
   const legs = meshes.filter((m) => m.children.length === 1);
   if (legs.length !== 2) return;
-  const gear = legs[0].material as THREE.Material;
-  const suit = meshes[1].material as THREE.Material;
-  const helmet = meshes.some((m) => m.geometry.type === 'SphereGeometry');
   meshes.filter((m) => !legs.includes(m)).forEach((m) => root.remove(m));
-  const black = opMat('#17181d', 0.35, 0.5);
+  // купленный агент сохраняет свои цвета, остальные носят форму стороны
+  const u: Uniform = look
+    ? { ...UNIFORMS[side], jacket: look.colors[0], pants: look.colors[1] } : UNIFORMS[side];
+  const cloth = (color: string) => opMat(color, 0.02, 0.92);
+  const jacket = cloth(u.jacket);
+  const pants = cloth(u.pants);
+  const vest = cloth(u.vest);
+  const pouch = cloth(u.pouch);
+  const headgear = cloth(u.head);
+  const black = cloth('#121316');
+  const skin = cloth('#b98460');
+  const lens = opMat('#0b0e12', 0.8, 0.15);
   const hands = glove ?? black;
-  const visor = opMat('#2b6f8f', 0.9, 0.08);
 
   for (const leg of legs) {
-    leg.geometry = opGeo('thigh', () => new THREE.CapsuleGeometry(0.095, 0.24, 4, 10).translate(0, -0.18, 0));
+    leg.geometry = opGeo('thigh', () => new THREE.CylinderGeometry(0.1, 0.08, 0.46, 10).translate(0, -0.2, 0));
+    leg.material = pants;
     leg.clear();
-    opLimb(leg, gear, [0, -0.43, 0], [0, -0.72, -0.01], 0.075);
-    opBall(leg, black, 0.075, 0, -0.41, 0.055).scale.z = 0.6;
-    opLimb(leg, black, [0, -0.7, 0], [0, -0.82, 0], 0.085);
-    opBox(leg, black, 0.17, 0.09, 0.28, 0, -0.865, 0.05);
+    opSeg(leg, pants, [0, -0.41, 0], [0, -0.72, -0.01], 0.08, 0.067);
+    opBox(leg, black, 0.13, 0.13, 0.06, 0, -0.43, 0.075); // наколенник
+    opBox(leg, pouch, 0.05, 0.14, 0.12, Math.sign(leg.position.x) * 0.1, -0.22, 0); // набедренный подсумок
+    opSeg(leg, black, [0, -0.68, -0.008], [0, -0.85, 0], 0.08, 0.076); // берцы
+    opBox(leg, black, 0.15, 0.09, 0.27, 0, -0.865, 0.05);
   }
-  opLimb(root, suit, [0, 1.0, 0], [0, 1.38, 0], 0.18).scale.z = 0.72;
-  opLimb(root, black, [-0.09, 0.93, 0], [0.09, 0.93, 0], 0.11);
-  opBox(root, gear, 0.4, 0.38, 0.31, 0, 1.27, 0); // бронежилет
-  for (const x of [-0.12, 0, 0.12]) opBox(root, black, 0.1, 0.14, 0.07, x, 1.14, 0.17);
-  opBox(root, black, 0.28, 0.32, 0.12, 0, 1.28, -0.19); // рюкзак
+
+  // таз, ремень, торс с широкими плечами
+  opBox(root, pants, 0.33, 0.16, 0.21, 0, 0.93, 0);
+  opBox(root, black, 0.35, 0.05, 0.23, 0, 1.0, 0);
+  opBox(root, jacket, 0.33, 0.24, 0.2, 0, 1.12, 0);
+  opBox(root, jacket, 0.43, 0.28, 0.23, 0, 1.34, 0);
+  // бронежилет или разгрузка, подсумки, лямки, рюкзак
+  opBox(root, vest, 0.34, 0.33, 0.28, 0, 1.25, 0);
+  for (const x of [-0.105, 0, 0.105]) {
+    opBox(root, pouch, 0.085, 0.13, 0.055, x, 1.16, 0.16);
+    opBox(root, black, 0.087, 0.022, 0.06, x, 1.215, 0.16);
+  }
+  opBox(root, pouch, 0.17, 0.08, 0.03, 0, 1.34, 0.15);
+  opBox(root, black, 0.26, 0.28, 0.1, 0, 1.28, -0.18);
+
+  // руки держат оружие: правая на рукояти, левая на цевье
   for (const x of [-1, 1]) {
-    opBall(root, gear, 0.115, x * 0.27, 1.43, 0);
-    opLimb(root, suit, [x * 0.28, 1.4, 0], [x * 0.35, 1.18, 0.07], 0.075);
-    opLimb(root, suit, [x * 0.35, 1.18, 0.07], [x * 0.21, 1.1, 0.29], 0.062);
-    opBall(root, hands, 0.066, x * 0.18, 1.09, 0.36);
-    for (let i = 0; i < 3; i++) opLimb(root, hands, [x * 0.18, 1.12 - i * 0.032, 0.38], [x * 0.11, 1.115 - i * 0.032, 0.42], 0.015);
-    opBox(root, black, 0.06, 0.4, 0.04, x * 0.12, 1.34, 0.165); // лямки разгрузки
-    if (team) opBox(root, opMat(team === 'ally' ? '#2fd0c0' : '#ff6a20'), 0.11, 0.05, 0.13, x * 0.31, 1.33, 0.03);
+    opBox(root, vest, 0.07, 0.17, 0.25, x * 0.125, 1.43, 0); // лямка
+    const shoulder = [x * 0.25, 1.43, 0];
+    const elbow = x < 0 ? [-0.23, 1.14, 0.08] : [0.32, 1.17, 0.2];
+    const wrist = x < 0 ? [0.04, 1.08, 0.29] : [0.17, 1.09, 0.46];
+    opSeg(root, jacket, shoulder, elbow, 0.072, 0.057);
+    opSeg(root, jacket, elbow, wrist, 0.058, 0.042);
+    if (x < 0) opBox(root, hands, 0.08, 0.09, 0.08, 0.09, 1.075, 0.32);
+    else opBox(root, hands, 0.085, 0.065, 0.09, 0.13, 1.11, 0.49);
   }
+
   const head: THREE.Mesh[] = [
-    opBall(root, black, 0.135, 0, 1.69, 0), // балаклава
-    opLimb(root, black, [0, 1.5, 0], [0, 1.62, 0], 0.07),
-    opBox(root, opMat('#c98e62', 0, 0.8), 0.17, 0.055, 0.05, 0, 1.71, 0.11),
-    opBox(root, black, 0.22, 0.075, 0.05, 0, 1.715, 0.125),
-    opBox(root, visor, 0.19, 0.05, 0.03, 0, 1.715, 0.147),
-    opBall(root, helmet ? gear : suit, helmet ? 0.165 : 0.147, 0, 1.72, -0.005, Math.PI * 0.46),
+    opSeg(root, side === 'CT' ? black : headgear, [0, 1.47, 0], [0, 1.62, 0], 0.085, 0.07),
+    add(root, opGeo('face', () => soft(0.21, 0.24, 0.22, 0.08)), side === 'CT' ? black : skin, 0, 1.69, 0),
+    opBox(root, skin, 0.16, 0.05, 0.02, 0, 1.715, 0.108), // прорезь для глаз
+    opBox(root, lens, 0.082, 0.042, 0.025, -0.046, 1.718, 0.121),
+    opBox(root, lens, 0.082, 0.042, 0.025, 0.046, 1.718, 0.121),
+    opBox(root, black, 0.225, 0.014, 0.225, 0, 1.728, 0.003),
   ];
-  if (helmet) for (const x of [-0.145, 0.145]) head.push(opBox(root, black, 0.05, 0.11, 0.1, x, 1.7, -0.01));
+  if (side === 'CT') {
+    const dome = opBall(root, headgear, 0.145, 0, 1.735, -0.005, Math.PI * 0.5);
+    dome.scale.set(1, 0.92, 1.06);
+    head.push(dome, opBox(root, headgear, 0.285, 0.035, 0.29, 0, 1.745, -0.01));
+    for (const x of [-0.132, 0.132]) head.push(opBox(root, black, 0.035, 0.1, 0.09, x, 1.69, -0.01));
+  } else {
+    // маска и арафатка
+    head.push(
+      opBox(root, headgear, 0.228, 0.1, 0.238, 0, 1.635, 0.003),
+      opBox(root, headgear, 0.228, 0.07, 0.238, 0, 1.787, -0.004),
+      opBox(root, black, 0.23, 0.014, 0.24, 0, 1.766, -0.003),
+    );
+    opBox(root, headgear, 0.17, 0.12, 0.04, 0, 1.47, 0.125).rotation.x = -0.2;
+  }
   head.forEach((m) => (m.userData.head = true));
 }
 
@@ -1503,7 +1601,8 @@ function buildHero(): void {
     if (!opMats.has(key)) opMats.set(key, patterned(worn.colors, 2, undefined, worn.style, worn.glow));
     heroGlove = opMats.get(key);
   }
-  restyle(rig.group, undefined, heroGlove);
+  const look = eco.equippedAgent();
+  restyle(rig.group, side, look === DEFAULT_AGENTS[side] ? undefined : look, heroGlove);
   const knifeId = eco.data.knife;
   const knife = buildWeapon(knifeId);
   const skinned = HERO_GUNS[side].find((g) => eco.equippedSkin(g));
@@ -1626,7 +1725,7 @@ function startMatch(m: GameMode, side: Side): void {
     const botSide = team === 'ally' ? side : otherSide(side);
     const bot = new Bot(team, index, botSide);
     bot.weapon = botWeapon(botSide, m);
-    restyle(bot.mesh, team);
+    restyle(bot.mesh, botSide);
     bot.mesh.traverse((o) => (o.userData.bot = bot));
     bots.push(bot);
     scene.add(bot.mesh);
@@ -2162,7 +2261,7 @@ function shoot(): void {
   recoil = 1;
   charmSwing.vx += 3;
 
-  const spread = w.spread * (aiming ? 0.3 : w.slot === 'sniper' ? 12 : 1);
+  const spread = w.spread * (aiming && w.zoomFov ? 0.3 : w.slot === 'sniper' ? 12 : 1);
   const jump = jumping;
   const noscope = w.slot === 'sniper' && !aiming;
   camera.updateMatrixWorld();
@@ -2230,7 +2329,7 @@ function onButton(id: string): void {
   }
   if (id === 'btn-grenade') cycleGrenade();
   if (id === 'btn-reload') reload();
-  if (id === 'btn-aim' && !nade && WEAPONS[player.weapon].zoomFov && reloading <= 0) {
+  if (id === 'btn-aim' && !nade && !WEAPONS[player.weapon].melee && reloading <= 0) {
     aiming = !aiming;
     inspectTime = -1;
   }
@@ -2521,7 +2620,7 @@ function animateKnife(m: Model, pose: Pose): void {
       const lunge = hand ? bump(t, 0.34, 0.56) + bump(t, 0.76, 0.96) : bump(t, 0.12, 0.34) + bump(t, 0.56, 0.76);
       const out = Math.max(stab, lunge);
       const holder = spin.parent!.parent!;
-      holder.position.set((hand ? -0.36 : 0) - dir * 0.09 * out, 0.03 * out, -0.2 * out);
+      holder.position.set((hand ? -0.54 : 0) - dir * 0.09 * out, 0.03 * out, -0.2 * out);
       holder.rotation.set(-0.25 * out, dir * 0.1 * out, dir * 0.35 * out);
       spin.position.y = 0;
       spin.rotation.set(0, 0, 0);
@@ -2584,7 +2683,7 @@ function animateGun(m: Model, pose: Pose): void {
   const w = WEAPONS[player.weapon];
   const draw = 1 - seg(drawTime, 0, ANIM_TIME.draw * 0.7);
   pose.pos.z += recoil * 0.07;
-  pose.rot.x += recoil * 0.12 - draw * 0.6;
+  pose.rot.x += recoil * 0.12 * (1 - adsT * 0.85) - draw * 0.6;
   pose.pos.y -= draw * 0.22;
   leftArm.position.copy(leftRest);
   if (m.slide) {
@@ -2680,10 +2779,14 @@ function animateViewModel(dt: number): void {
   lastYaw = yaw;
   lastPitch = pitch;
 
-  const calm = aiming ? 0.25 : 1;
+  adsT += ((aiming ? 1 : 0) - adsT) * Math.min(1, dt * 14);
+  // в прицеле покачивание гаснет, чтобы кольцо оставалось на крестике
+  const calm = 1 - adsT * (hasReflex(player.weapon) ? 1 : 0.6);
   const breathe = Math.sin(clock.elapsedTime * 1.6) * 0.002;
   const pose: Pose = { pos: GUN_POS.clone(), rot: new THREE.Euler() };
-  if (aiming) pose.pos.x = 0.05;
+  pose.pos.lerp(adsPos, adsT);
+  // ствол чуть довёрнут к центру, чтобы была видна левая рука на цевье
+  if (!nade && !WEAPONS[player.weapon].melee) pose.rot.y += 0.06 * (1 - adsT);
   pose.pos.x += Math.sin(bobPhase) * 0.014 * bobAmount * calm - swayX * calm;
   pose.pos.y += (breathe - Math.abs(Math.cos(bobPhase)) * 0.016 * bobAmount) * calm - swayY * calm;
   pose.rot.z += Math.sin(bobPhase) * 0.02 * bobAmount * calm + swayX * 1.4 * calm;
@@ -2816,7 +2919,9 @@ renderer.setAnimationLoop(() => {
     camera.position.x += (Math.random() - 0.5) * shake * 0.12;
     camera.position.y += (Math.random() - 0.5) * shake * 0.12;
     camera.rotation.set(pitch, yaw, 0);
-    fov = aiming ? WEAPONS[player.weapon].zoomFov : 75;
+    const held = player.weapon;
+    // приближение по прицелу только у снайперок и коллиматоров, у остальных лёгкое
+    fov = !aiming ? 75 : WEAPONS[held].slot === 'sniper' || hasReflex(held) ? WEAPONS[held].zoomFov : 58;
   } else {
     bots.forEach((b) => (b.mesh.visible = false));
     hero.rotation.y = heroYaw;
