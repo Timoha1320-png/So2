@@ -883,6 +883,7 @@ export class UI {
     const banner = document.querySelector('.pass b');
     if (banner) banner.textContent = PASS_NAME;
     this.bindMatchMenu();
+    this.mountDevButton();
     this.bindScoreboard();
     this.bindCrouch();
     this.bindBuyButton();
@@ -919,7 +920,8 @@ export class UI {
         return;
       }
       const act = el.dataset.pause;
-      if (act === 'resume') this.closePause();
+      if (act === 'dev') window.dispatchEvent(new Event('open-dev'));
+      else if (act === 'resume') this.closePause();
       else if (act === 'layout') this.openEditor();
       else if (act === 'leave') {
         this.closePause();
@@ -930,6 +932,18 @@ export class UI {
       }
     });
     this.bindEditor();
+  }
+
+  /** кнопка чит-меню рядом с балансом; само окно открывает dev.ts по событию open-dev */
+  private mountDevButton(): void {
+    const button = document.createElement('button');
+    button.id = 'btn-dev';
+    button.type = 'button';
+    button.textContent = 'DEV';
+    button.setAttribute('aria-label', 'Чит-меню');
+    button.style.cssText = 'padding:6px 12px;font-size:14px;font-weight:900;color:#1a0f00;background:#ffd21f;box-shadow:0 0 10px #ffd21f99';
+    button.addEventListener('click', () => window.dispatchEvent(new Event('open-dev')));
+    document.querySelector('.wallet')?.prepend(button);
   }
 
   // ---------- таблица счёта ----------
@@ -2121,7 +2135,10 @@ export class UI {
         `<button data-pause="side">Смена команды</button><button data-pause="leave">Выйти в лобби</button>`
       : `<button data-pause="main">Назад</button><button data-pause="resume">Продолжить</button>`;
     this.pauseMenu.innerHTML =
-      `<div class="pause-body scroll"><h2>${titles[this.pauseView]}</h2>${body}<footer>${footer}</footer></div>`;
+      `<div class="pause-body scroll"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px">` +
+      `<h2>${titles[this.pauseView]}</h2>` +
+      `<button data-pause="dev" style="color:#1a0f00;background:#ffd21f;font-weight:900">DEV / Чит-меню</button></div>` +
+      `${body}<footer>${footer}</footer></div>`;
     if (this.pauseView === 'settings') this.renderSettings();
   }
 
