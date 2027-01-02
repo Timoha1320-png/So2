@@ -223,7 +223,7 @@ const FINISH: Record<PatternStyle, [number, number]> = {
 function patterned(
   [a, b]: [string, string], repeat = 1, pattern?: number, style?: PatternStyle, glow = b,
 ): THREE.MeshStandardMaterial {
-  const size = DETAIL_PRESETS[eco.data.settings.detail].textureSize;
+  const size = 512;
   const c = document.createElement('canvas');
   c.width = c.height = size;
   const g = c.getContext('2d')!;
@@ -278,9 +278,45 @@ function patterned(
     line(b, 10, [0, 44, 64, 44]);
     line(glow, 3, [0, 55, 64, 55]);
   }
+  // детализация поверх узора: камуфляж, объём, зерно и потёртости (всегда одинаковые для паттерна)
+  let seed = (pattern ?? 7) + 1;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const blot = (color: string, x: number, y: number, rx: number, ry: number) => {
+    g.fillStyle = color;
+    g.beginPath();
+    g.ellipse(x, y, rx, ry, rnd() * 3, 0, Math.PI * 2);
+    g.fill();
+  };
+  if (!style || style === 'solid') {
+    g.globalAlpha = 0.55;
+    for (let i = 0; i < 34; i++) blot([b, glow, '#101218'][i % 3], rnd() * 64, rnd() * 64, 2 + rnd() * 6, 1 + rnd() * 3);
+    g.globalAlpha = 1;
+  }
+  if (style === 'neon') {
+    g.shadowColor = glow;
+    g.shadowBlur = 18;
+    line(glow, 0.7, [0, 6, 20, 6, 28, 14, 64, 14]);
+    line(b, 0.7, [0, 40, 36, 40, 44, 32, 64, 32]);
+    g.shadowBlur = 0;
+  }
+  const sheen = g.createLinearGradient(0, 0, 0, 64);
+  ['rgba(255,255,255,.16)', 'rgba(255,255,255,0)', 'rgba(0,0,0,.24)', 'rgba(255,255,255,0)', 'rgba(255,255,255,.16)']
+    .forEach((color, i) => sheen.addColorStop(i / 4, color));
+  g.fillStyle = sheen;
+  g.fillRect(0, 0, 64, 64);
+  for (let i = 0; i < 1400; i++) {
+    g.fillStyle = i % 2 ? 'rgba(255,255,255,.1)' : 'rgba(0,0,0,.14)';
+    g.fillRect(rnd() * 64, rnd() * 64, 0.25, 0.25);
+  }
+  for (let i = 0; i < 70; i++) {
+    const x = rnd() * 64;
+    const y = rnd() * 64;
+    line(i % 3 ? 'rgba(235,240,250,.28)' : 'rgba(0,0,0,.35)', 0.12 + rnd() * 0.2, [x, y, x + 1 + rnd() * 6, y + rnd() * 1.5 - 0.5]);
+  }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 8;
   tex.repeat.set(repeat, repeat);
   if (pattern !== undefined) {
     const t = patternTransform(pattern);
@@ -289,8 +325,10 @@ function patterned(
     tex.offset.set(t.offsetX, t.offsetY);
   }
   const [metalness, roughness] = FINISH[style ?? 'solid'];
-  const material = pbr(0xffffff, metalness, roughness);
-  material.map = tex;
+  // глянцевый лак поверх краски
+  const material = new THREE.MeshPhysicalMaterial({
+    color: 0xffffff, metalness, roughness, envMap, map: tex, clearcoat: 0.7, clearcoatRoughness: 0.18,
+  });
   if (style === 'neon') {
     material.emissive.set(0xffffff);
     material.emissiveMap = tex;
@@ -712,6 +750,81 @@ function buildNewGun(
   }
 }
 
+/** силуэтные детали, чтобы модели не походили друг на друга */
+function detailGun(id: GunId, body: THREE.Group, mag: THREE.Group | null, slide: THREE.Group | null,
+  paint: THREE.Material): void {
+  const [len, barrel] = GUNS[id];
+  const front = 0.1 - len;
+  const tip = front - barrel;
+  const dark = gunMetal();
+  const steel = brightSteel();
+  const wood = pbr(0x8a4b22, 0.05, 0.45);
+  const brass = pbr(0xc9a13b, 0.9, 0.3);
+  const b = (m: THREE.Material, w: number, h: number, d: number, y: number, z: number, rx = 0, x = 0, to: THREE.Object3D = body) =>
+    add(to, soft(w, h, d), m, x, y, z, rx);
+  const c = (m: THREE.Material, r: number, l: number, y: number, z: number, x = 0) =>
+    add(body, cyl(r, l), m, x, y, z, Math.PI / 2);
+  const ribs = (r: number, from: number, n: number, gap: number) => {
+    for (let i = 0; i < n; i++) add(body, new THREE.TorusGeometry(r, 0.003, 6, 18), steel, 0, 0.02, from - i * gap);
+  };
+  const bipod = () => {
+    for (const x of [-1, 1]) add(body, box(0.008, 0.15, 0.008), dark, x * 0.04, -0.06, front - 0.06, 0.25).rotation.z = x * 0.35;
+  };
+  const curved = (m: THREE.Material) => {
+    const clip = mag?.children[0];
+    if (!clip) return;
+    clip.clear();
+    for (let i = 0; i < 5; i++) b(m, 0.046, 0.045, 0.07, 0.062 - i * 0.034, -i * i * 0.005, i * 0.13, 0, clip);
+  };
+  switch (id) {
+    case 'akr':
+      b(wood, 0.084, 0.06, 0.17, -0.012, front + 0.09); b(wood, 0.055, 0.032, 0.14, 0.052, front + 0.09);
+      b(wood, 0.062, 0.09, 0.15, -0.027, 0.218); c(dark, 0.01, 0.2, 0.052, front - 0.09); curved(dark); break;
+    case 'akr12':
+      b(dark, 0.082, 0.07, 0.2, -0.005, front + 0.1); b(dark, 0.03, 0.014, 0.34, 0.066, -0.14);
+      c(steel, 0.028, 0.09, 0.02, tip - 0.02); curved(paint); break;
+    case 'm4':
+      b(dark, 0.086, 0.086, 0.18, 0, front + 0.09); b(dark, 0.012, 0.07, 0.025, 0.07, front - 0.04, 0.3);
+      b(dark, 0.012, 0.07, 0.012, 0.07, front - 0.015, -0.3); break;
+    case 'm4a1': c(dark, 0.034, 0.24, 0.02, tip - 0.08); ribs(0.034, tip + 0.02, 2, 0.2); break;
+    case 'm16':
+      b(dark, 0.022, 0.018, 0.2, 0.108, -0.08); b(dark, 0.022, 0.06, 0.022, 0.075, -0.17, 0.4);
+      b(dark, 0.022, 0.06, 0.022, 0.075, 0.01, -0.4); c(dark, 0.04, 0.22, 0, front + 0.11); break;
+    case 'val': c(dark, 0.037, 0.28, 0.02, front - 0.17); ribs(0.037, front - 0.06, 8, 0.03); break;
+    case 'awm': bipod(); b(paint, 0.086, 0.06, 0.3, -0.04, front + 0.16); b(paint, 0.05, 0.04, 0.12, 0.035, 0.22); break;
+    case 'm40': bipod(); b(wood, 0.084, 0.055, 0.36, -0.035, front + 0.2); b(wood, 0.062, 0.09, 0.15, -0.027, 0.218); break;
+    case 'm110': bipod(); b(dark, 0.088, 0.075, 0.24, 0.005, front + 0.13); c(dark, 0.03, 0.17, 0.02, tip - 0.05); break;
+    case 'famas':
+      b(paint, 0.026, 0.022, 0.34, 0.12, -0.14); b(paint, 0.026, 0.07, 0.03, 0.085, -0.3, -0.5);
+      b(paint, 0.08, 0.1, 0.2, -0.02, 0.14); break;
+    case 'fnfal': b(wood, 0.084, 0.065, 0.2, -0.008, front + 0.11); b(wood, 0.062, 0.095, 0.15, -0.027, 0.218); break;
+    case 'mp5': add(body, new THREE.TorusGeometry(0.022, 0.006, 8, 18), dark, 0, 0.07, front + 0.02); c(dark, 0.018, 0.2, 0.062, front + 0.08); break;
+    case 'mp7': b(dark, 0.03, 0.09, 0.035, -0.09, front + 0.03); b(dark, 0.028, 0.012, 0.22, 0.062, -0.05); break;
+    case 'mac10': for (const x of [-0.035, 0.035]) c(steel, 0.005, 0.2, -0.005, 0.2, x); b(steel, 0.08, 0.07, 0.008, -0.02, 0.3); break;
+    case 'mallard':
+      b(wood, 0.07, 0.05, 0.22, -0.045, front - 0.1); b(wood, 0.064, 0.095, 0.16, -0.028, 0.218);
+      b(brass, 0.082, 0.03, 0.14, 0.005, -0.04); break;
+    case 'm60':
+      b(pbr(0x4d5a32, 0.4, 0.6), 0.11, 0.13, 0.13, -0.13, -0.1, 0, -0.04);
+      for (let i = 0; i < 9; i++) c(brass, 0.009, 0.055, -0.07 + Math.sin(i / 2.6) * 0.1, -0.1, -0.075 + i * 0.008);
+      bipod(); break;
+    case 'spas':
+      c(dark, 0.031, 0.24, 0.022, front - 0.1); ribs(0.032, front - 0.02, 6, 0.035);
+      b(steel, 0.016, 0.016, 0.26, 0.078, 0.06); b(steel, 0.016, 0.08, 0.016, 0.045, 0.19); break;
+    case 'sm1014': b(dark, 0.06, 0.09, 0.14, -0.03, 0.22, -0.15); c(steel, 0.012, 0.3, -0.02, front - 0.14); break;
+    case 'fabm': b(wood, 0.08, 0.055, 0.14, -0.04, front - 0.14); c(dark, 0.012, 0.28, -0.022, front - 0.13); break;
+    case 'ump45': b(dark, 0.07, 0.03, 0.18, -0.055, front + 0.09); b(dark, 0.02, 0.07, 0.02, -0.09, front + 0.04); break;
+    case 'deagle':
+      if (slide) { b(paint, 0.05, 0.03, len + 0.03, 0.06, -len / 2 + 0.085, 0, 0, slide); b(steel, 0.02, 0.008, len * 0.7, 0.077, -len / 2 + 0.07, 0, 0, slide); }
+      b(dark, 0.07, 0.035, 0.1, -0.06, front + 0.06); break;
+    case 'g22': if (slide) b(dark, 0.084, 0.012, len, 0.058, -len / 2 + 0.1, 0, 0, slide); b(polymer(), 0.07, 0.03, 0.09, -0.055, front + 0.07); break;
+    case 'p350': if (slide) b(steel, 0.05, 0.018, len - 0.03, 0.058, -len / 2 + 0.1, 0, 0, slide); b(dark, 0.06, 0.024, 0.06, -0.052, front + 0.05); break;
+    case 'usp': c(dark, 0.027, 0.13, 0.02, tip - 0.01); b(polymer(), 0.06, 0.03, 0.11, -0.055, front + 0.07); b(steel, 0.02, 0.03, 0.02, 0.04, 0.115, -0.5); break;
+    case 'fiveseven': if (slide) b(polymer(), 0.07, 0.03, len * 0.8, 0.062, -len / 2 + 0.11, 0, 0, slide); b(paint, 0.084, 0.012, len, -0.045, -len / 2 + 0.1); break;
+    case 'tec9': c(dark, 0.032, 0.14, 0.02, front - 0.06); ribs(0.033, front - 0.01, 5, 0.028); b(dark, 0.046, 0.15, 0.05, -0.11, -0.17, 0.1); break;
+  }
+}
+
 function buildWeapon(id: WeaponId, stickers: string[] = []): Model {
   const group = new THREE.Group();
   /** всё оружие; у ножей потом переносится в узел вращения */
@@ -947,6 +1060,7 @@ function buildWeapon(id: WeaponId, stickers: string[] = []): Model {
       }
     }
   }
+  if (!melee && !skin?.starter) detailGun(id as GunId, body, mag, slide, paint);
   // StatTrak на ножах — у рукояти
   if (melee && item?.stattrak) {
     screen = buildStatTrak(id === 'daggers' ? spins[0].children[0] : body, item.kills ?? 0, -0.026, 0.004, 0.08);
@@ -1016,16 +1130,19 @@ interface ArmSpec {
   turn: THREE.Quaternion;
   /** указательный палец лежит на спуске */
   trigger?: boolean;
+  /** hook — указательный палец в кольце; relaxed — свободная полусогнутая кисть */
+  pose?: 'hook' | 'relaxed';
 }
 
 /** кисть в перчатке вокруг рукояти и предплечье в рукаве; начало координат — центр хвата */
-function buildArm({ hand, radius, turn, trigger }: ArmSpec): THREE.Group {
+function buildArm({ hand, radius, turn, trigger, pose }: ArmSpec): THREE.Group {
   const side = playing ? matchSide : eco.data.side;
   const gloves = eco.equippedGloves();
   const glovePattern = eco.data.items.find((i) => i.uid === eco.data.gloves)?.pattern;
   const skinPaint = gloves
     ? patterned(gloves.colors, 3, glovePattern, gloves.style, gloves.glow) : pbr(SIDES[side].glove, 0.05, 0.85);
   // ткань и кожа не блестят как металл
+  if (skinPaint instanceof THREE.MeshPhysicalMaterial) skinPaint.clearcoat = 0;
   skinPaint.metalness = gloves?.style === 'gold' ? 0.55 : 0.1;
   skinPaint.roughness = gloves?.style === 'gold' ? 0.35 : 0.75;
   const leather = pbr(gloves?.colors[1] ?? '#15151a', 0.05, 0.8);
@@ -1058,7 +1175,13 @@ function buildArm({ hand, radius, turn, trigger }: ArmSpec): THREE.Group {
     const y = 0.029 - i * 0.019;
     const thick = i === 3 ? 0.0078 : 0.009;
     const r = radius + thick * 0.8;
-    const points = trigger && i === 0
+    const hooked = pose === 'hook' && i === 0;
+    const points = hooked
+      ? [around(20, r + 0.003, y), new THREE.Vector3(hand * 0.028, 0.04, 0.008),
+        new THREE.Vector3(hand * 0.008, 0.048, 0.029), new THREE.Vector3(-hand * 0.012, 0.047, 0.028)]
+      : pose === 'relaxed'
+        ? [around(20, r + 0.003, y), around(62, r + 0.004, y * 1.15), around(96, r + 0.008, y * 1.3), around(124, r + 0.006, y * 1.4)]
+        : trigger && i === 0
       ? [around(20, r + 0.004, y), around(68, r + 0.01, y + 0.012), new THREE.Vector3(hand * 0.012, y + 0.018, -0.046),
         new THREE.Vector3(-hand * 0.004, y + 0.018, -0.05)]
       : [around(20, r + 0.003, y), around(80, r, y), around(145, r, y), around(205, r - 0.002, y)];
@@ -1066,16 +1189,17 @@ function buildArm({ hand, radius, turn, trigger }: ArmSpec): THREE.Group {
     // накладка на костяшке и на средней фаланге
     const knuckle = around(42, radius + thick * 2, y);
     add(fist, soft(0.012, 0.015, 0.016), guard, knuckle.x, knuckle.y, knuckle.z).rotation.y = hand * 0.75;
-    if (!(trigger && i === 0)) {
+    if (!(trigger && i === 0) && !pose) {
       const mid = around(112, radius + thick * 1.8, y);
       add(fist, new THREE.SphereGeometry(0.0055, 8, 6), accent, mid.x, mid.y, mid.z);
     }
   }
 
   // большой палец обхватывает рукоять с другой стороны
-  const base = new THREE.Vector3(hand * (radius + 0.008), 0.022, 0.028);
-  const bend = new THREE.Vector3(hand * 0.006, 0.043, radius + 0.012);
-  const end = new THREE.Vector3(-hand * (radius + 0.004), 0.045, 0.006);
+  const low = pose === 'hook' ? 0.03 : 0;
+  const base = new THREE.Vector3(hand * (radius + 0.008), 0.022 - low, 0.028);
+  const bend = new THREE.Vector3(hand * 0.006, 0.043 - low, radius + 0.012);
+  const end = new THREE.Vector3(-hand * (radius + 0.004), 0.045 - low, 0.006);
   limb(fist, skinPaint, base, bend, 0.012);
   limb(fist, leather, bend, end, 0.0095);
 
@@ -1099,6 +1223,22 @@ const turnX = (angle: number) => new THREE.Quaternion().setFromAxisAngle(new THR
 const ALONG_Z = turnX(-Math.PI / 2);
 /** поддерживающая рука: вдоль ствола, ладонью снизу */
 const UNDER = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2).multiply(ALONG_Z);
+
+/** blade — куда смотрит клинок, spine — куда смотрит обух (оси камеры), grip — точка хвата на рукояти */
+interface KnifeHold { blade: [number, number, number]; spine: [number, number, number]; grip: number; reverse?: boolean }
+const KNIFE_HOLD: Partial<Record<KnifeId, KnifeHold>> = {
+  kunai: { blade: [-0.57, 0.22, -0.79], spine: [0.15, 1, 0.15], grip: 0.07 },
+  karambit: { blade: [-0.5, -0.72, -0.45], spine: [0.8, -0.5, 0.1], grip: 0.118, reverse: true },
+  butterfly: { blade: [-0.5, 0.22, -0.84], spine: [0.1, 1, 0.2], grip: 0.13 },
+  m9: { blade: [-0.52, 0.34, -0.78], spine: [0.35, 0.9, 0.15], grip: 0.08 },
+  sting: { blade: [-0.62, 0.72, -0.32], spine: [0.7, 0.62, 0.3], grip: 0.065 },
+};
+
+function aim(target: THREE.Object3D, { blade, spine }: KnifeHold): void {
+  const z = new THREE.Vector3(...blade).normalize().negate();
+  const y = new THREE.Vector3(...spine).addScaledVector(z, -new THREE.Vector3(...spine).dot(z)).normalize();
+  target.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(y.clone().cross(z), y, z));
+}
 
 function buildViewModel(): void {
   dispose(viewModel);
@@ -1141,17 +1281,25 @@ function buildViewModel(): void {
   }
 
   if (w.melee) {
-    model.group.rotation.set(0.15, 0.75, -0.2);
+    const hold = KNIFE_HOLD[id as KnifeId];
+    if (hold) aim(model.group, hold);
+    else model.group.rotation.set(0.15, 0.75, -0.2);
     model.group.scale.setScalar(1.2);
-    rightArm = buildArm({ hand: 1, radius: 0.021, turn: model.group.quaternion.clone().multiply(ALONG_Z) });
-    rightRest.set(0, -0.004, id === 'butterfly' ? 0.135 : 0.08).multiplyScalar(1.2).applyQuaternion(model.group.quaternion);
+    rightArm = buildArm({
+      hand: 1, radius: 0.021, pose: id === 'karambit' ? 'hook' : undefined,
+      turn: model.group.quaternion.clone().multiply(hold?.reverse ? turnX(Math.PI / 2) : ALONG_Z),
+    });
+    rightRest.set(0, -0.005, hold?.grip ?? 0.08).multiplyScalar(1.2).applyQuaternion(model.group.quaternion);
   } else {
     rightArm = buildArm({ hand: 1, radius: 0.029, turn: turnX(-0.25), trigger: true });
     rightRest.set(0, -0.09, 0.062);
   }
-  leftArm = buildArm({ hand: -1, radius: 0.042, turn: UNDER });
+  leftArm = id === 'kunai'
+    ? buildArm({ hand: -1, radius: 0.03, turn: turnX(-0.9), pose: 'relaxed' })
+    : buildArm({ hand: -1, radius: 0.042, turn: UNDER });
   // у пистолетов и ножей левая рука ждёт под экраном
-  if (w.melee || w.slot === 'pistol') leftRest.copy(HIDDEN_HAND);
+  if (id === 'kunai') leftRest.set(-0.37, -0.02, 0.01);
+  else if (w.melee || w.slot === 'pistol') leftRest.copy(HIDDEN_HAND);
   else leftRest.set(0, -0.004, Math.max(-0.22, 0.17 - (GUNS[id as GunId]?.[0] ?? 0.5)));
   rightArm.position.copy(rightRest);
   leftArm.position.copy(leftRest);
