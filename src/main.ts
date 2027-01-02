@@ -1,3 +1,4 @@
+import { controls } from './economy';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
@@ -1735,6 +1736,7 @@ function spawn(a: Actor): void {
   player.alive = true;
   yaw = lastYaw = matchSide === 'T' ? 0 : Math.PI;
   pitch = lastPitch = 0;
+  pending.yaw = pending.pitch = 0;
   vy = 0;
   jumping = false;
   jumpLag = landDip = 0;
@@ -2454,9 +2456,13 @@ hud.addEventListener('touchmove', (e) => {
       move.y = y;
       $('knob').style.transform = `translate(${x * 40}px, ${y * 40}px)`;
     } else if (role === 'look' || role === 'fire') {
-      const k = 0.005 * (camera.fov / 75) * eco.data.settings.sensitivity;
-      yaw -= (t.clientX - p.x) * k;
-      pitch = THREE.MathUtils.clamp(pitch - (t.clientY - p.y) * k, -1.45, 1.45);
+      const dx = t.clientX - p.x;
+      const dy = t.clientY - p.y;
+      // быстрый свайп поворачивает сильнее
+      const boost = 1 + controls.accel * THREE.MathUtils.clamp((Math.hypot(dx, dy) - 6) / 30, 0, 1);
+      const sens = aiming ? controls.ads : eco.data.settings.sensitivity;
+      const k = 0.005 * (camera.fov / 75) * sens * boost;
+      addLook(-dx * k, -dy * k);
       p.x = t.clientX;
       p.y = t.clientY;
     }
@@ -3001,6 +3007,51 @@ function syncSpectatorView(watching: boolean): void {
   if (blade) viewModel.rotation.copy(KNIFE_TILT);
 }
 
+// ---------- камера: сглаживание и гироскоп ----------
+const pending = { yaw: 0, pitch: 0 };
+function turn(dYaw: number, dPitch: number): void {
+  yaw += dYaw;
+  pitch = THREE.MathUtils.clamp(pitch + dPitch, -1.45, 1.45);
+}
+function addLook(dYaw: number, dPitch: number): void {
+  if (!controls.smooth) return turn(dYaw, dPitch);
+  pending.yaw += dYaw;
+  pending.pitch += dPitch;
+}
+function applyLook(dt: number): void {
+  const part = controls.smooth ? 1 - Math.exp(-dt * (60 - controls.smooth * 0.52)) : 1;
+  turn(pending.yaw * part, pending.pitch * part);
+  pending.yaw *= 1 - part;
+  pending.pitch *= 1 - part;
+}
+
+// направление задней стороны телефона: не зависит от того, каким боком его держат
+const gyroEuler = new THREE.Euler();
+const gyroQuat = new THREE.Quaternion();
+const gyroFix = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
+const gyroDir = new THREE.Vector3();
+let gyroLast: { yaw: number; pitch: number; time: number } | null = null;
+window.addEventListener('deviceorientation', (e) => {
+  if (!controls.gyro || !playing || ui.paused || !player.alive || e.alpha === null) {
+    gyroLast = null;
+    return;
+  }
+  const rad = THREE.MathUtils.degToRad;
+  gyroEuler.set(rad(e.beta ?? 0), rad(e.alpha), -rad(e.gamma ?? 0), 'YXZ');
+  gyroQuat.setFromEuler(gyroEuler).multiply(gyroFix);
+  gyroDir.set(0, 0, -1).applyQuaternion(gyroQuat);
+  const now = { yaw: Math.atan2(-gyroDir.x, -gyroDir.z), pitch: Math.asin(THREE.MathUtils.clamp(gyroDir.y, -1, 1)), time: e.timeStamp };
+  if (gyroLast && now.time - gyroLast.time < 200) {
+    const dYaw = Math.atan2(Math.sin(now.yaw - gyroLast.yaw), Math.cos(now.yaw - gyroLast.yaw));
+    // резкий скачок: телефон смотрит почти вертикально, такой кадр пропускаем
+    if (Math.abs(dYaw) < 0.5) {
+      const k = controls.gyroSens * (camera.fov / 75);
+      turn(dYaw * k, (now.pitch - gyroLast.pitch) * k);
+    }
+  }
+  gyroLast = now;
+});
+
 // ---------- свет и мягкие тени ----------
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -3036,7 +3087,10 @@ renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05);
   const paused = playing && ui.paused;
   if (paused) releaseAll();
-  else if (playing) update(dt);
+  else if (playing) {
+    applyLook(dt);
+    update(dt);
+  }
 
   for (let i = tracers.length - 1; i >= 0; i--) {
     if ((tracers[i].life -= dt) > 0) continue;
