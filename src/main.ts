@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import {
-  Bot, allySlot, attackingTeam, botGoal, botWeapon, buildAgent, spawnFor,
+  Bot, allySlot, attackingTeam, botGoal, botWeapon, buildAgent, fitArena, spawnFor,
 } from './bots';
 import type { Actor, BotWorld } from './bots';
 import { DEFAULT_AGENTS, Economy, getSkin, patternTransform } from './economy';
@@ -1781,6 +1781,7 @@ function startMatch(m: GameMode, side: Side): void {
   player.alive = true;
   // выбранная сторона остаётся на весь матч
   attackers = attackingTeam(side);
+  fitArena(map, m);
   round = 0;
   money = 800;
   for (const g of BUY_GRENADES) nades[g] = 0;
@@ -1807,6 +1808,8 @@ function startMatch(m: GameMode, side: Side): void {
 function startRound(): void {
   clearGrenades();
   round++;
+  // новый закуп у каждого бота; в первом раунде только пистолеты
+  for (const bot of bots) bot.weapon = botWeapon(bot.side, mode, round === 1);
   if (!player.alive) primary = startPistol();
   player.weapon = primary;
   freeze = 7;
@@ -3060,6 +3063,7 @@ renderer.setAnimationLoop(() => {
   } else {
     bots.forEach((b) => (b.mesh.visible = false));
     hero.rotation.y = heroYaw;
+    map.group.scale.set(1, 1, 1); // в лобби карта всегда обычного размера
     camera.position.set(0, 1.3, HERO_Z + 3.4);
     camera.lookAt(0, 1.05, HERO_Z);
   }
