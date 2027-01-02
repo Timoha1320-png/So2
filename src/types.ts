@@ -132,8 +132,8 @@ export interface ModeDef {
 
 export const MODES: ModeDef[] = [
   { id: 'tdm', name: 'Командный бой', hint: '5×5 до 30 убийств', allies: 5, enemies: 5, colors: ['#b8603a', '#f2c078'] },
-  { id: 'defuse', name: 'Обезвреживание', hint: '5×5, бомба, до 5 раундов', allies: 5, enemies: 5, colors: ['#1f5f8b', '#8fd3ff'] },
-  { id: 'duel', name: 'Дуэль 2×2', hint: 'Раунды на выбывание', allies: 2, enemies: 2, colors: ['#8b1f4f', '#ff8fb8'] },
+  { id: 'defuse', name: 'Соревновательный', hint: '5×5, бомба, до 5 раундов', allies: 5, enemies: 5, colors: ['#1f5f8b', '#8fd3ff'] },
+  { id: 'duel', name: 'Дуэль 1×1', hint: 'Раунды на выбывание', allies: 1, enemies: 1, colors: ['#8b1f4f', '#ff8fb8'] },
   { id: 'arms', name: 'Гонка вооружений', hint: 'Новое оружие за 2 убийства', allies: 5, enemies: 5, colors: ['#3f7a2a', '#c6f16a'] },
   { id: 'allies', name: 'Союзники', hint: '2×2 с бомбой', allies: 2, enemies: 2, colors: ['#4b2a8f', '#c49bff'] },
 ];
@@ -348,7 +348,21 @@ export interface SaveData {
   pendingFragments: Partial<Record<Rarity, number>>;
   settings: Settings;
   stats: PlayerStats;
+  /** общий рейтинг соревновательных режимов */
+  elo: number;
 }
+
+// ---------- ранги FACEIT ----------
+export const RANKED_MODES: GameMode[] = ['duel', 'allies', 'defuse'];
+export const ELO_START = 500;
+export const ELO_MIN = 100;
+export const ELO_WIN = 50;
+export const ELO_LOSS = 20;
+/** минимальный ELO для уровней 1–10 */
+export const FACEIT_THRESHOLDS = [100, 501, 751, 901, 1051, 1201, 1351, 1531, 1751, 2001];
+export const faceitLevel = (elo: number): number => Math.max(1, FACEIT_THRESHOLDS.filter((min) => elo >= min).length);
+export const faceitColor = (level: number): string =>
+  level >= 9 ? '#ef4444' : level >= 6 ? '#f97316' : level >= 4 ? '#facc15' : '#a8a29e';
 
 // ---------- стороны ----------
 export interface SideDef {
