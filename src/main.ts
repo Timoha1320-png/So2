@@ -2,11 +2,11 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import {
-  Bot, allySlot, attackingTeam, botGoal, botWeapon, buildAgent, fitArena, spawnFor,
+  Bot, allySlot, attackingTeam, botGoal, botWeapon, buildAgent, spawnFor,
 } from './bots';
 import type { Actor, BotWorld } from './bots';
 import { DEFAULT_AGENTS, Economy, getSkin, patternTransform } from './economy';
-import { buildMap } from './map';
+import { buildMap, rebuildMap, setArenaMode } from './map';
 import type { BombSite } from './map';
 import {
   ANIM_TIME, ARMS_ORDER, BUY_GRENADES, CHARMS, DETAIL_PRESETS, GRENADES, KILLS_PER_LEVEL, KNIFE_ANIMS, MODES, RANKED_MODES, RESOLUTION_PRESETS, SIDES,
@@ -1780,8 +1780,8 @@ function startMatch(m: GameMode, side: Side): void {
   player.weapon = primary;
   player.alive = true;
   // выбранная сторона остаётся на весь матч
+  setArenaMode(m); // attackingTeam пересоберёт карту уже в нужном размере
   attackers = attackingTeam(side);
-  fitArena(map, m);
   round = 0;
   money = 800;
   for (const g of BUY_GRENADES) nades[g] = 0;
@@ -3007,8 +3007,10 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 scene.add(new THREE.HemisphereLight(0xdcefff, 0x9a7a55, 0.45));
 let litName = '';
 function litMap(): void {
-  if (litName === map.name) return;
-  litName = map.name;
+  // та же карта после пересборки тоже должна получить тени
+  const built = map.group.children[0]?.uuid ?? '';
+  if (litName === built) return;
+  litName = built;
   map.group.traverse((o) => {
     if (o instanceof THREE.DirectionalLight) {
       o.color.lerp(new THREE.Color(0xffd9a0), 0.35);
@@ -3063,7 +3065,7 @@ renderer.setAnimationLoop(() => {
   } else {
     bots.forEach((b) => (b.mesh.visible = false));
     hero.rotation.y = heroYaw;
-    map.group.scale.set(1, 1, 1); // в лобби карта всегда обычного размера
+    if (setArenaMode()) rebuildMap(); // в лобби карта обычного размера
     camera.position.set(0, 1.3, HERO_Z + 3.4);
     camera.lookAt(0, 1.05, HERO_Z);
   }
