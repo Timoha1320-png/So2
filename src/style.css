@@ -129,6 +129,8 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 #btn-fire-left { left: calc(20px + var(--sal)); top: 28%; }
 #btn-aim { right: calc(20px + var(--sar)); bottom: calc(172px + var(--sab)); }
 #btn-jump { right: calc(136px + var(--sar)); bottom: calc(24px + var(--sab)); }
+#hud #btn-crouch { right: calc(70px + var(--sar)); bottom: calc(6px + var(--sab)); width: 58px; height: 58px; }
+#hud #btn-crouch.on { background: var(--violet); border-color: #fff; box-shadow: 0 0 12px var(--violet); }
 #btn-reload { right: calc(138px + var(--sar)); bottom: calc(108px + var(--sab)); }
 #btn-use { right: calc(218px + var(--sar)); bottom: calc(64px + var(--sab)); }
 #hud #btn-use, #hud #btn-knife { border-color: var(--yellow); }
@@ -406,3 +408,18 @@ input:not([type="range"]):not([type="checkbox"]), select { -webkit-user-select: 
 .mp-grid button:disabled { opacity: .5; }
 .mp .pf-face { width: 44px; height: 44px; }
 .mp .pf-face.mp-big { width: 88px; height: 88px; }
+
+/* ---------- уровень FACEIT ---------- */
+.fc-badge { display: inline-grid; place-items: center; flex: none; border-radius: 50%; font-weight: 900; color: var(--c); vertical-align: middle;
+  background: radial-gradient(closest-side, #12131c 72%, transparent 74%), conic-gradient(var(--c) var(--p), #ffffff22 0); box-shadow: 0 0 8px var(--c); }
+.fc-card { display: flex; align-items: center; gap: 10px; margin: 8px 0; text-align: left; }
+.fc-card > div { flex: 1; }
+.fc-bar { height: 8px; margin: 4px 0; border-radius: 4px; background: #ffffff22; overflow: hidden; }
+.fc-bar b { display: block; height: 100%; }
+.mode-card .fc-mode { display: flex; justify-content: center; align-items: center; gap: 6px; font-size: 11px; }
+.bp-quests { scroll-behavior: smooth; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+.bp-quests button { touch-action: manipulation; }
+#scoreboard .fc-badge { margin-right: 4px; box-shadow: none; }
+#lobby-faceit { display: inline-block; vertical-align: middle; margin-right: 6px; }
+.profile #nickname { display: inline-block; vertical-align: middle; }
+.rank-line { display: none !important; }
