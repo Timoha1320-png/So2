@@ -1132,7 +1132,13 @@ export const isBound = (item: Item): boolean => (item as OwnedItem).bound === tr
  * Сохранение с полями пасса. passClaimed и goldClaimed относятся к сезону 1,
  * goldPass повторяет значение просматриваемого сезона (его читает ui.ts).
  */
-export type PassSave = SaveData & {
+type RankKey = 'competitive' | 'allies' | 'duel';
+/** три независимых рейтинга; в ключах сохранения соревновательный называется competitive */
+export type Ranks = Record<RankKey, ModeRating>;
+const RANK_KEY: Record<RankedMode, RankKey> = { defuse: 'competitive', allies: 'allies', duel: 'duel' };
+
+export type PassSave = Omit<SaveData, 'ratings'> & {
+  ranks: Ranks;
   goldPass: boolean;
   goldClaimed: number[];
   quests: QuestLog;
@@ -1247,7 +1253,7 @@ const noFragments = (): Record<Rarity, number> =>
   ({ Common: 0, Uncommon: 0, Rare: 0, Epic: 0, Legendary: 0, Arcane: 0, Nameless: 0 });
 
 /** стартовый нож есть у всех; если в руке нет скина ножа, надет он */
-function ensureStarter<T extends SaveData>(data: T): T {
+function ensureStarter<T extends Omit<SaveData, 'ratings'>>(data: T): T {
   if (!data.items.some((i) => i.uid === STARTER_UID)) {
     data.items.unshift({ uid: STARTER_UID, skinId: STARTER_KNIFE.id, stickers: [] });
   }
@@ -1263,15 +1269,15 @@ const isRanked = (m?: GameMode): m is RankedMode => !!m && RANKED_MODES.includes
 const toRating = (elo: number): ModeRating => ({ elo, level: faceitLevel(elo) });
 const rankedId = (v: unknown): RankedMode => (v === 'allies' || v === 'duel' ? v : 'defuse');
 
-function cleanRatings(d: Partial<PassSave>): Record<RankedMode, ModeRating> {
-  // старое сохранение: один общий ELO, переносим его уровень во все три режима
+function cleanRanks(d: Partial<PassSave> & { ratings?: Partial<Record<RankedMode, ModeRating>> }): Ranks {
+  // совсем старое сохранение с одним общим ELO: переносим его уровень
   const old = Number(d.elo) || 0;
   const level = Math.max(1, LEGACY_FACEIT_THRESHOLDS.filter((min) => old >= min).length);
   const one = (mode: RankedMode): ModeRating => {
-    const elo = Number(d.ratings?.[mode]?.elo) || FACEIT_THRESHOLDS[level - 1];
+    const elo = Number(d.ranks?.[RANK_KEY[mode]]?.elo ?? d.ratings?.[mode]?.elo) || FACEIT_THRESHOLDS[level - 1];
     return toRating(Math.max(ELO_MIN, elo));
   };
-  return { defuse: one('defuse'), allies: one('allies'), duel: one('duel') };
+  return { competitive: one('defuse'), allies: one('allies'), duel: one('duel') };
 }
 
 const fresh = (): PassSave => ensureStarter<PassSave>({
@@ -1282,7 +1288,7 @@ const fresh = (): PassSave => ensureStarter<PassSave>({
   xp: 0, passClaimed: [], cases: {}, lastDaily: '', settings: defaultSettings(),
   promoUsed: [], levelClaimed: [], charms: {}, fragments: noFragments(), pendingFragments: {},
   stats: emptyStats(), elo: ELO_START,
-  ratings: { defuse: toRating(ELO_START), allies: toRating(ELO_START), duel: toRating(ELO_START) },
+  ranks: { competitive: toRating(ELO_START), allies: toRating(ELO_START), duel: toRating(ELO_START) },
   rankedMode: 'defuse',
   goldPass: false, goldClaimed: [], quests: emptyQuests(),
   seasons: SEASONS.map(emptySeason), passSeason: 1, seasonSeen: 1,
@@ -1456,9 +1462,9 @@ function load(): PassSave {
       fragments,
       pendingFragments,
       stats: cleanStats(d.stats),
-      ratings: cleanRatings(d),
+      ranks: cleanRanks(d),
       rankedMode: rankedId(d.rankedMode),
-      elo: cleanRatings(d)[rankedId(d.rankedMode)].elo,
+      elo: cleanRanks(d)[RANK_KEY[rankedId(d.rankedMode)]].elo,
       goldPass: seasons[0].goldPass,
       goldClaimed: seasons[0].gold,
       seasons,
@@ -1529,7 +1535,7 @@ export class Economy {
       const mode = this.currentMode();
       if (!isRanked(mode)) return;
       this.data.rankedMode = mode;
-      this.data.elo = this.data.ratings[mode].elo;
+      this.data.elo = this.data.ranks[RANK_KEY[mode]].elo;
       this.commit();
     }).observe(label, { childList: true, characterData: true, subtree: true });
   }
@@ -1569,7 +1575,7 @@ export class Economy {
   rank(mode?: RankedMode): { elo: number; level: number; color: string } {
     const current = this.currentMode();
     const key = mode ?? (isRanked(current) ? current : this.data.rankedMode);
-    const { elo, level } = this.data.ratings[key];
+    const { elo, level } = this.data.ranks[RANK_KEY[key]];
     return { elo, level, color: faceitColor(level) };
   }
 
@@ -1726,8 +1732,8 @@ export class Economy {
     this.bumpQuest('matches');
     const mode = this.currentMode();
     if (isRanked(mode)) {
-      const elo = Math.max(ELO_MIN, this.data.ratings[mode].elo + (won ? ELO_WIN : -ELO_LOSS));
-      this.data.ratings[mode] = toRating(elo);
+      const elo = Math.max(ELO_MIN, this.data.ranks[RANK_KEY[mode]].elo + (won ? ELO_WIN : -ELO_LOSS));
+      this.data.ranks[RANK_KEY[mode]] = toRating(elo);
       this.data.rankedMode = mode;
       this.data.elo = elo;
       if (won) this.bumpQuest(mode === 'duel' ? 'duelWins' : mode === 'allies' ? 'alliesWins' : 'compWins');
