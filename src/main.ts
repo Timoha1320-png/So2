@@ -2395,6 +2395,112 @@ function reload(): void {
   inspectTime = -1;
 }
 
+// ---------- читы для теста: переключатели в меню разработчика ----------
+const cheats = { wallhack: false, aimbot: false };
+let cheatsRead = -1000;
+function readCheats(): void {
+  const now = performance.now();
+  if (now - cheatsRead < 300) return;
+  cheatsRead = now;
+  try {
+    const saved = JSON.parse(localStorage.getItem('standvibe-dev-cheats') ?? '{}');
+    cheats.wallhack = saved?.wallhack === true;
+    cheats.aimbot = saved?.aimbot === true;
+  } catch {
+    cheats.wallhack = cheats.aimbot = false;
+  }
+}
+// WH и аимбот рисуются и работают здесь: старые перехватчики из dev.ts на игровой сцене отключаем
+scene.onBeforeRender = () => {};
+
+const aliveEnemies = (): Bot[] => bots.filter((b) => b.alive && b.team !== player.team);
+
+/** поворот на голову ближайшего врага; сначала берём тех, кого не закрывают стены */
+function aimbot(): void {
+  readCheats();
+  if (!cheats.aimbot || !player.alive) return;
+  const eyePos = player.pos.clone().setY(player.pos.y + eyeHeight);
+  const near = aliveEnemies().sort((a, b) => a.pos.distanceToSquared(player.pos) - b.pos.distanceToSquared(player.pos));
+  const headOf = (bot: Bot): THREE.Vector3 => {
+    const box = new THREE.Box3();
+    bot.mesh.updateMatrixWorld(true);
+    bot.mesh.traverse((o) => { if (o.userData.head) box.expandByObject(o); });
+    return box.isEmpty() ? bot.pos.clone().setY(bot.pos.y + 1.5) : box.getCenter(new THREE.Vector3());
+  };
+  const target = near.find((b) => map.lineOfSight(eyePos, headOf(b))) ?? near[0];
+  if (!target) return;
+  const to = headOf(target).sub(eyePos);
+  yaw = Math.atan2(-to.x, -to.z);
+  pitch = THREE.MathUtils.clamp(Math.atan2(to.y, Math.hypot(to.x, to.z)), -1.45, 1.45);
+  pending.yaw = pending.pitch = 0;
+  // выстрел идёт по камере в этом же кадре, поэтому поворачиваем её сразу
+  camera.position.copy(eyePos);
+  camera.rotation.set(pitch, yaw, 0);
+  camera.updateMatrixWorld();
+}
+
+const espCanvas = document.createElement('canvas');
+espCanvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:4';
+$('hud').appendChild(espCanvas);
+
+/** 2D-рамки поверх кадра: имя, дистанция и здоровье всех живых врагов */
+function drawEsp(show: boolean): void {
+  readCheats();
+  const visible = show && cheats.wallhack;
+  espCanvas.hidden = !visible;
+  if (!visible) return;
+  const width = espCanvas.clientWidth;
+  const height = espCanvas.clientHeight;
+  const ratio = Math.min(2, window.devicePixelRatio || 1);
+  if (espCanvas.width !== Math.round(width * ratio) || espCanvas.height !== Math.round(height * ratio)) {
+    espCanvas.width = Math.round(width * ratio);
+    espCanvas.height = Math.round(height * ratio);
+  }
+  const g = espCanvas.getContext('2d')!;
+  g.setTransform(ratio, 0, 0, ratio, 0, 0);
+  g.clearRect(0, 0, width, height);
+  g.font = '700 11px sans-serif';
+  g.textAlign = 'center';
+  camera.updateMatrixWorld();
+
+  const point = new THREE.Vector3();
+  const project = (pos: THREE.Vector3, lift: number): { x: number; y: number } | null => {
+    point.copy(pos);
+    point.y += lift;
+    point.applyMatrix4(camera.matrixWorldInverse);
+    if (point.z > -0.1) return null; // за спиной
+    point.applyMatrix4(camera.projectionMatrix);
+    return { x: (point.x + 1) * 0.5 * width, y: (1 - point.y) * 0.5 * height };
+  };
+
+  for (const bot of aliveEnemies()) {
+    const head = project(bot.pos, 1.85);
+    const feet = project(bot.pos, 0);
+    if (!head || !feet) continue;
+    const h = Math.max(8, feet.y - head.y);
+    const w = h * 0.45;
+    const left = (head.x + feet.x) / 2 - w / 2;
+    const mid = left + w / 2;
+
+    g.strokeStyle = '#ff2020';
+    g.lineWidth = 2;
+    g.strokeRect(left, head.y, w, h);
+
+    const hp = THREE.MathUtils.clamp(bot.hp / 100, 0, 1);
+    g.fillStyle = 'rgba(0,0,0,.7)';
+    g.fillRect(left - 7, head.y, 4, h);
+    g.fillStyle = hp > 0.5 ? '#3dff6a' : hp > 0.25 ? '#ffd21f' : '#ff3b30';
+    g.fillRect(left - 7, head.y + h * (1 - hp), 4, h * hp);
+
+    const label = `${bot.name} · ${Math.round(bot.pos.distanceTo(player.pos))} м · ${Math.ceil(bot.hp)} HP`;
+    g.lineWidth = 3;
+    g.strokeStyle = '#000';
+    g.strokeText(label, mid, head.y - 4);
+    g.fillStyle = '#ff5c5c';
+    g.fillText(label, mid, head.y - 4);
+  }
+}
+
 function shoot(): void {
   const w = WEAPONS[player.weapon];
   const a = ammo[player.weapon];
@@ -2487,6 +2593,7 @@ function onButton(id: string): void {
   }
   if (id === 'btn-grenade') cycleGrenade();
   if (id === 'btn-reload') reload();
+  if (id === 'btn-aim' && !nade) aimbot();
   if (id === 'btn-aim' && !nade && !WEAPONS[player.weapon].melee && reloading <= 0) {
     aiming = !aiming;
     inspectTime = -1;
@@ -2661,6 +2768,7 @@ function updatePlayer(dt: number): void {
     }
   }
   const held = [...roles.values()].includes('fire');
+  if ((firePressed || held) && !nade) aimbot();
   if (firePressed || (held && WEAPONS[player.weapon].auto)) shoot();
 }
 
@@ -3232,4 +3340,5 @@ renderer.setAnimationLoop(() => {
     renderer.clearDepth();
     renderer.render(viewScene, viewCamera);
   }
+  drawEsp(inMatch);
 });
