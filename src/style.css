@@ -423,3 +423,31 @@ input:not([type="range"]):not([type="checkbox"]), select { -webkit-user-select: 
 #lobby-faceit { display: inline-block; vertical-align: middle; margin-right: 6px; }
 .profile #nickname { display: inline-block; vertical-align: middle; }
 .rank-line { display: none !important; }
+
+/* профиль: слева данные, в центре оружие и аккаунты, справа 3D-персонаж из сцены лобби */
+body:has(#my-profile:not([hidden])) #lobby { visibility: hidden; }
+body:has(#my-profile:not([hidden])) #game { transform: translateX(36%) scale(1.7); }
+#my-profile { justify-items: start; background: linear-gradient(90deg, #1b1438 66%, transparent 72%); }
+#my-profile .box.mp { width: 68%; max-height: 100%; overflow-y: auto; }
+.mp-cols { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+.mp-cols h3 { margin: 10px 0 6px; font-size: 13px; }
+.mp .mp-big { width: 68px; height: 68px; }
+.mp-row button { min-width: 0; }
+.mp-ranks { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.mp-rank { display: grid; justify-items: center; gap: 4px; padding: 6px 2px; background: #ffffff12; font-size: 11px; }
+.mp-rank small { font-size: 9px; }
+.mp-stat { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.mp-stat i { flex: none; display: grid; place-items: center; width: 60px; height: 60px; border-radius: 50%; font-style: normal;
+  background: radial-gradient(closest-side, #1b1438 82%, transparent 84%), conic-gradient(#3b9bd9 var(--p), #e89a3c 0); }
+.mp-stat small { display: block; }
+.mp-guns { list-style: none; margin: 0; padding: 0; }
+.mp-guns li { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid #ffffff1c; font-size: 12px; }
+.mp-guns svg { width: 52px; height: 22px; }
+.mp-guns span { flex: 1; }
+.mp-acc { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 6px; padding: 6px; margin-bottom: 6px; background: #ffffff12; font-size: 12px; }
+.mp-acc.active { outline: 2px solid #3ddc97; }
+.mp-acc small { display: block; }
+.mp-acc button, #mp-accounts > button { padding: 8px; }
+#my-profile .mp-del { grid-column: 1 / -1; background: #c62f3b; color: #fff; }
+#mp-accounts > button { width: 100%; }
+.mp-grid.avatars { grid-template-columns: repeat(4, 1fr); }
