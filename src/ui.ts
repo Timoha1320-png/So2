@@ -5,9 +5,11 @@ import {
 import type { Bundle, Economy, PassItem, PassTrack, QuestId } from './economy';
 import { redeemCode } from './dev';
 import {
+  AVATARS, FRAMES, NICKNAME_MAX, SEASONS,
   BUY_COLUMNS, BUY_GRENADES, CHARMS, CRAFT_COST, CROSSHAIR_COLORS, DISMANTLE_YIELD, FRAGMENT_PRICES, GRENADES, HUD_BUTTONS, KILL_FLAG_LABELS, KIND_LABELS,
   LAYOUT_SCALE, MODES, PATTERN_STYLE_LABELS, RARITIES, RARITY_COLORS, SIDES, WEAPONS, kdRatio, sideOfTeam,
 } from './types';
+import type { AvatarId, FrameId, SeasonId } from './types';
 import type {
   ButtonLayout, CaseDef, CaseResult, CharmId, CharmShape, Crosshair, CrosshairColor, GameMode, GrenadeId,
   HudButtonId, HudLayout, Item, KillEvent, KillFlag, ModeDef, PatternStyle, Quality, Rarity, Side, Skin, WeaponId,
@@ -674,53 +676,45 @@ function rewardInfo(r: PassItem): { title: string; note: string; color: string }
 const LOCK = '<svg class="bp-lock" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 11V8a5 5 0 0 1 10 0v3" fill="none" stroke="#e2e8f0" stroke-width="2.6"/>' +
   '<rect x="4" y="10" width="16" height="12" rx="2.5" fill="#fbbf24" stroke="#451a03"/><path d="M12 14v4" stroke="#451a03" stroke-width="2.4"/></svg>';
 
-const PASS_CSS = `
-#pass-modal { padding: calc(6px + var(--sat)) calc(8px + var(--sar)) calc(6px + var(--sab)) calc(8px + var(--sal)); }
-.bp { width: min(1100px, 100%); height: min(620px, 100%); min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 10px;
-  background: radial-gradient(circle at 80% 0, #2c5d9e, transparent 55%), linear-gradient(#14264f, #0b0d24); border: 1px solid #7dd3fc55; }
-.bp-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
-.bp-head button { font-size: 12px; padding: 6px 8px; white-space: nowrap; }
-.bp-head h2 { font-size: 17px; letter-spacing: 1px; color: #e0f2fe; text-shadow: 0 0 12px #38bdf8; }
-.bp-tabs { display: flex; gap: 2px; } .bp-tabs button { background: none; border-bottom: 3px solid transparent; color: var(--muted); }
-.bp-tabs button.active { color: #fff; border-color: #7dd3fc; }
-.bp-xp { flex: 1 1 110px; font-size: 10px; } .bp-xp i { display: block; height: 8px; background: #ffffff22; }
-.bp-xp i b { display: block; height: 100%; background: linear-gradient(90deg, #38bdf8, #e0f2fe); }
-.bp-head .bp-buy { background: linear-gradient(#fde047, #d97706); color: #2a1500; }
-.bp-head .bp-buy.owned { background: #ffffff1c; color: #fde047; }
-.bp-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) min(290px, 32%); gap: 8px; }
-.bp-tracks { min-width: 0; min-height: 0; overflow: auto; touch-action: pan-x pan-y; overscroll-behavior: contain;
-  display: grid; grid-auto-flow: column; grid-auto-columns: 98px; grid-template-rows: 22px repeat(2, minmax(88px, 140px)); gap: 5px; align-content: center; }
-.bp-names { grid-row: 1 / 4; position: sticky; left: 0; z-index: 2; display: grid; grid-template-rows: subgrid; width: 34px; }
-.bp-names span { writing-mode: vertical-rl; transform: rotate(180deg); display: grid; place-content: center; font-weight: 900; font-size: 11px; letter-spacing: 1px; color: #0b0d24; }
-.bp-names .free { grid-row: 2; background: linear-gradient(#f1f5f9, #94a3b8); } .bp-names .gold { grid-row: 3; background: linear-gradient(#fde047, #d97706); }
-.bp-num { text-align: center; font-weight: 900; font-size: 12px; background: #ffffff14; line-height: 22px; }
-.bp-num.done { background: #38bdf8; color: #08111f; }
-.bp-cell { position: relative; min-width: 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: 2px; padding: 4px; background: linear-gradient(160deg, #3a4763, #161c30); border: 2px solid transparent; border-bottom: 4px solid var(--r); }
-.bp-cell.gold { background: linear-gradient(160deg, #6b4a12, #1f1406); }
-.bp-cell svg:not(.bp-lock) { width: 100%; max-width: 84px; height: auto; max-height: 62px; flex: 0 1 auto; min-height: 0; }
-.bp-cell small { font-size: 9px; line-height: 1.15; max-height: 21px; overflow: hidden; }
-.bp-cell.ready { border-color: #4ade80; box-shadow: inset 0 0 18px #4ade8088; }
-.bp-cell.claimed { opacity: .5; } .bp-cell.claimed::after { content: "✓"; position: absolute; top: 2px; right: 5px; color: #4ade80; font-weight: 900; font-size: 18px; }
-.bp-cell.sel { border-color: #fff; opacity: 1; }
-.bp-lock { position: absolute; top: 3px; right: 3px; width: 17px; height: 17px; }
-.bp-preview { min-height: 0; overflow-y: auto; touch-action: pan-y; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px; text-align: center;
-  background: radial-gradient(circle at 50% 30%, #3b4f86, #10142b 72%); border-top: 4px solid var(--r); }
-.bp-preview > * { flex: none; }
-.bp-preview .bp-art { width: 100%; } .bp-preview .bp-art svg { display: block; width: 100%; max-width: 250px; height: auto; max-height: 170px; margin: 0 auto; }
-.bp-preview b { color: var(--r); font-size: 16px; } .bp-preview p { font-size: 12px; color: var(--muted); }
-.bp-preview button { background: var(--green); width: 100%; }
-.bp-quests { flex: 1; min-height: 0; overflow-y: auto; touch-action: pan-y; display: grid; gap: 6px; align-content: start; }
-.bp-quest { display: grid; grid-template-columns: minmax(0, 1fr) 130px; gap: 8px; align-items: center; padding: 8px 10px; background: #ffffff10; border-left: 4px solid #7dd3fc; }
-.bp-quest i { display: block; height: 7px; background: #ffffff22; margin-top: 5px; } .bp-quest i b { display: block; height: 100%; background: #4ade80; }
-.bundle { position: relative; border-bottom-width: 6px; text-align: center; padding: 14px; background: radial-gradient(circle at 50% 20%, var(--r), #140c2c 75%); }
-.bundle > b { font-size: 16px; } .bundle .fan { display: flex; justify-content: center; align-items: center; } .bundle .fan svg { width: 33%; max-width: 110px; height: auto; max-height: 80px; }
-.bundle ul { list-style: none; font-size: 12px; line-height: 1.5; } .bundle button { font-size: 16px; background: var(--green); }
-#cases .bundles { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
-@media (orientation: portrait), (max-width: 620px) {
-  .bp-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+/** обновляет DOM на месте: узлы под пальцем не пересоздаются, прокрутка и фокус не сбиваются */
+function morph(from: Element, to: Element): void {
+  for (const { name } of Array.from(from.attributes)) if (!to.hasAttribute(name)) from.removeAttribute(name);
+  for (const { name, value } of Array.from(to.attributes)) if (from.getAttribute(name) !== value) from.setAttribute(name, value);
+  const old = Array.from(from.childNodes);
+  const next = Array.from(to.childNodes);
+  next.forEach((node, i) => {
+    const prev = old[i];
+    if (!prev) from.appendChild(node);
+    else if (prev.nodeName !== node.nodeName) from.replaceChild(node, prev);
+    else if (prev instanceof Element) morph(prev, node as Element);
+    else if (prev.nodeValue !== node.nodeValue) prev.nodeValue = node.nodeValue;
+  });
+  old.slice(next.length).forEach((node) => node.remove());
 }
-`;
+function patch(host: Element, html: string): void {
+  const next = host.cloneNode(false) as Element;
+  next.innerHTML = html;
+  morph(host, next);
+}
+
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    // по http clipboard недоступен: копируем через временное поле
+    const field = document.createElement('textarea');
+    field.value = text;
+    field.readOnly = true;
+    field.style.cssText = 'position:fixed;opacity:0;-webkit-user-select:text;user-select:text';
+    document.body.appendChild(field);
+    field.select();
+    field.setSelectionRange(0, text.length);
+    const ok = document.execCommand('copy');
+    field.remove();
+    return ok;
+  }
+}
 
 const currencyName = (c: CaseDef): string => (c.currency === 'gold' ? 'Gold' : 'Silver');
 
@@ -818,6 +812,11 @@ export class UI {
   private passModal = modal('pass-modal');
   private passTab: 'progress' | 'quests' = 'progress';
   private passPick: [PassTrack, number] = ['free', 1];
+  /** «сезон:вкладка», показанные сейчас: при смене ленту центрируем заново */
+  private passShown = '';
+  private profileModal = modal('my-profile');
+  /** подпись кнопки копирования ID */
+  private copyNote = '';
   /** кнопка дорогой покупки, ждущая второго нажатия */
   private buyArmed = '';
   private modeScreen = modal('mode-screen');
@@ -847,7 +846,6 @@ export class UI {
     // золотой указатель рулетки
     const pointer = document.createElement('style');
     pointer.textContent = '.reel::after { background: #ffd257; width: 3px; box-shadow: 0 0 8px 2px #ffb020; z-index: 1; }';
-    pointer.textContent += PASS_CSS;
     document.head.appendChild(pointer);
     const banner = document.querySelector('.pass b');
     if (banner) banner.textContent = PASS_NAME;
@@ -857,6 +855,7 @@ export class UI {
     this.bindTabs();
     this.bindActions();
     this.bindModals();
+    this.bindProfile();
     this.bindSettings($('tab-settings'));
     this.bindSettings(this.pauseMenu);
     this.fillFilters();
@@ -1057,14 +1056,16 @@ export class UI {
       if (pick || target.closest('[data-close]')) this.modeScreen.hidden = true;
     });
 
+    // click, а не pointerdown: свайп по ленте не выбирает уровень; задержки нет из-за touch-action: manipulation
     this.passModal.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button');
-      if (!btn) return;
-      const { tab, cell, act, quest } = btn.dataset;
+      if (!btn || btn.disabled) return;
+      const { tab, cell, act, quest, season } = btn.dataset;
       const armed = this.buyArmed;
       this.buyArmed = '';
       if (btn.hasAttribute('data-close')) this.passModal.hidden = true;
       else if (tab) this.passTab = tab as 'progress' | 'quests';
+      else if (season) this.eco.setPassSeason(Number(season) as SeasonId);
       else if (cell) {
         const [track, level] = cell.split(':');
         this.passPick = [track as PassTrack, Number(level)];
@@ -1371,41 +1372,126 @@ export class UI {
     this.picker.hidden = false;
   }
 
+  // ---------- Мой профиль ----------
+  private bindProfile(): void {
+    // окно и обработчики, созданные economy.ts, заменяем своими: копии узлов не несут слушателей
+    document.getElementById('profile-modal')?.remove();
+    for (const old of [$('nickname'), document.querySelector<HTMLElement>('.player-id')]) {
+      if (!old) continue;
+      const copy = old.cloneNode(true) as HTMLElement;
+      old.replaceWith(copy);
+      // аватарку не трогаем: 5 нажатий на неё открывают меню разработчика
+      copy.addEventListener('click', () => {
+        this.copyNote = '';
+        this.profileModal.hidden = false;
+        this.renderProfile();
+        this.profileModal.querySelector('input')!.value = this.eco.profile.nickname;
+      });
+    }
+
+    const saveName = (): void => {
+      const input = this.profileModal.querySelector('input')!;
+      this.eco.setNickname(input.value);
+      input.value = this.eco.profile.nickname;
+    };
+    this.profileModal.addEventListener('change', saveName);
+    this.profileModal.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') (e.target as HTMLElement).blur();
+    });
+    this.profileModal.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button');
+      if (!btn || btn.disabled) return;
+      const { avatar, frame, act } = btn.dataset;
+      if (btn.hasAttribute('data-close')) {
+        saveName();
+        this.profileModal.hidden = true;
+        return;
+      }
+      if (avatar) this.eco.setAvatar(avatar as AvatarId);
+      else if (frame) this.eco.setFrame(frame as FrameId);
+      else if (act === 'save-name') saveName();
+      else if (act === 'copy-id') {
+        void copyText(this.eco.profile.id).then((ok) => {
+          this.copyNote = ok ? '✓ Скопировано' : 'Не удалось';
+          this.renderProfile();
+        });
+      }
+      this.renderProfile();
+    });
+  }
+
+  private renderProfile(): void {
+    if (this.profileModal.hidden) return;
+    const { profile } = this.eco;
+    const { level } = this.eco.levelInfo();
+    const frame = this.eco.frameUnlocked(profile.frame) ? profile.frame : 'bronze';
+    const mine = AVATARS.find((a) => a.id === profile.avatar) ?? AVATARS[0];
+    const avatars = AVATARS.map((a) =>
+      `<button data-avatar="${a.id}" class="${a.id === mine.id ? 'active' : ''}" title="${a.name}" aria-label="${a.name}" ` +
+      `style="color:${a.color}">${a.art}</button>`).join('');
+    const frames = FRAMES.map((f) => {
+      const open = this.eco.frameUnlocked(f.id);
+      return `<button data-frame="${f.id}" class="${f.id === frame ? 'active' : ''}" ${open ? '' : 'disabled'}>` +
+        `<span class="pf-face frame-${f.id}" style="color:${mine.color}">${mine.art}</span><b>${f.name}</b>` +
+        `<small>${f.id === frame ? '✓ Выбрана' : open ? `ур. ${f.level}` : `🔒 нужен ур. ${f.level}`}</small></button>`;
+    }).join('');
+    // value поля здесь не задаём: иначе обновление затрёт набираемый ник
+    patch(this.profileModal,
+      `<div class="box mp"><header><h2>Мой профиль</h2><button data-close aria-label="Закрыть">✕</button></header>` +
+      `<div class="mp-top"><span class="pf-face mp-big frame-${frame}" style="color:${mine.color}">${mine.art}</span>` +
+      `<div class="mp-fields"><div class="mp-row"><input maxlength="${NICKNAME_MAX}" aria-label="Никнейм" placeholder="Player" autocomplete="off" enterkeyhint="done">` +
+      `<button data-act="save-name">Сохранить</button></div>` +
+      `<div class="mp-row"><span>ID <b>${profile.id}</b> · уровень ${level}</span>` +
+      `<button data-act="copy-id">${this.copyNote || 'Копировать'}</button></div></div></div>` +
+      `<h3>Аватарка</h3><div class="mp-grid avatars">${avatars}</div>` +
+      `<h3>Рамка за уровень</h3><div class="mp-grid frames">${frames}</div></div>`);
+  }
+
   // ---------- Battle Pass ----------
   private openPass(): void {
     this.passTab = 'progress';
     this.buyArmed = '';
-    const ready = this.eco.passReady()[0];
-    this.passPick = ready ?? ['free', this.eco.passLevel()];
-    this.passModal.replaceChildren();
+    this.passShown = '';
     this.passModal.hidden = false;
     this.renderPass();
-    // ленту открываем на выбранном уровне
-    this.passModal.querySelector('.bp-cell.sel')?.scrollIntoView({ inline: 'center', block: 'nearest' });
   }
 
   private renderPass(): void {
     if (this.passModal.hidden) return;
     const info = this.eco.levelInfo();
     const level = this.eco.passLevel();
-    const { goldPass, gold } = this.eco.data;
-    const old = this.passModal.querySelector('.bp-tracks');
-    const scroll: [number, number] = [old?.scrollLeft ?? 0, old?.scrollTop ?? 0];
+    const { goldPass, gold, passSeason } = this.eco.data;
+    const current = this.eco.currentSeason();
+    const shown = `${passSeason}:${this.passTab}`;
+    const changed = shown !== this.passShown;
+    if (changed) this.passPick = this.eco.passReady()[0] ?? ['free', level];
     const ready = this.eco.passReady().length;
     const tab = (id: string, name: string) => `<button data-tab="${id}" class="${this.passTab === id ? 'active' : ''}">${name}</button>`;
+    const seasons = SEASONS.map((s) =>
+      `<button data-season="${s.id}" class="${s.id === passSeason ? 'active' : ''}" style="--s:${s.color}" title="${s.name}" ` +
+      `${s.id > current ? 'disabled' : ''}>${s.id > current ? '🔒 ' : s.id < current ? '✓ ' : ''}${s.id}</button>`).join('');
+    const done = level >= PASS_LEVELS;
+    const next = !done ? ''
+      : passSeason < SEASONS.length ? `<button class="bp-next" data-season="${passSeason + 1}">Следующий пасс →</button>`
+      : '<span class="bp-badge">Все сезоны пройдены</span>';
 
     const head =
-      `<header class="bp-head"><h2>${PASS_NAME}</h2><nav class="bp-tabs">${tab('progress', 'ПРОГРЕСС')}${tab('quests', 'ЗАДАНИЯ')}</nav>` +
-      `<div class="bp-xp">Ур. ${level}/${PASS_LEVELS} · ${info.current} / ${info.need} XP<i><b style="width:${(info.current / info.need) * 100}%"></b></i></div>` +
+      `<header class="bp-head"><h2>${PASS_NAME}</h2><span class="bp-badge">Сезон ${passSeason}/${SEASONS.length}</span>` +
+      `<nav class="bp-seasons">${seasons}</nav><nav class="bp-tabs">${tab('progress', 'ПРОГРЕСС')}${tab('quests', 'ЗАДАНИЯ')}</nav>` +
+      `<div class="bp-xp">Ур. ${level}/${PASS_LEVELS} · ${info.current} / ${info.need} XP<i><b style="width:${done ? 100 : (info.current / info.need) * 100}%"></b></i></div>` +
+      next +
       (ready > 1 ? `<button data-act="claim-all">Забрать всё (${ready})</button>` : '') +
       (goldPass ? '<button class="bp-buy owned" disabled>GOLD PASS АКТИВЕН</button>'
         : `<button class="bp-buy" data-act="gold-pass" ${gold < GOLD_PASS_PRICE ? 'disabled' : ''}>` +
           `${this.buyArmed === 'pass' ? 'Точно купить?' : 'ПОЛУЧИТЬ GOLD PASS'} · ${GOLD_PASS_PRICE} G</button>`) +
       `<button data-close aria-label="Закрыть">✕</button></header>`;
 
-    this.passModal.innerHTML = `<div class="bp">${head}${this.passTab === 'quests' ? this.questList() : this.passTracks()}</div>`;
-    const tracks = this.passModal.querySelector('.bp-tracks');
-    if (tracks) [tracks.scrollLeft, tracks.scrollTop] = scroll;
+    patch(this.passModal, `<div class="bp">${head}${this.passTab === 'quests' ? this.questList() : this.passTracks()}</div>`);
+    this.passShown = shown;
+    const tracks = this.passModal.querySelector<HTMLElement>('.bp-tracks');
+    const column = tracks?.querySelector<HTMLElement>('.bp-cell.sel')?.parentElement;
+    // ленту открываем на выбранном уровне; при обычном обновлении прокрутку не трогаем
+    if (changed && tracks && column) tracks.scrollLeft = column.offsetLeft - (tracks.clientWidth - column.offsetWidth) / 2;
   }
 
   private passTracks(): string {
@@ -1420,7 +1506,7 @@ export class UI {
     const free = passRewards('free');
     const gold = passRewards('gold');
     const columns = free.map((r, i) =>
-      `<div class="bp-num ${r.level <= level ? 'done' : ''}">${r.level}</div>${cell('free', r)}${cell('gold', gold[i])}`).join('');
+      `<div class="bp-col"><div class="bp-num ${r.level <= level ? 'done' : ''}">${r.level}</div>${cell('free', r)}${cell('gold', gold[i])}</div>`).join('');
 
     const [track, pickedLevel] = this.passPick;
     const reward = passRewards(track)[pickedLevel - 1];
@@ -1431,15 +1517,15 @@ export class UI {
       : `<p>${track === 'gold' && !this.eco.data.goldPass ? 'Нужен Gold Pass' : ''}` +
         `${pickedLevel > level ? `${track === 'gold' && !this.eco.data.goldPass ? ' и ' : 'Откроется на '}уровень ${pickedLevel}` : ''}</p>`;
 
-    return `<div class="bp-body"><div class="bp-tracks">` +
-      `<div class="bp-names"><span class="free">FREE PASS</span><span class="gold">GOLD PASS</span></div>${columns}</div>` +
-      `<aside class="bp-preview" style="--r:${info.color}"><small>${track === 'gold' ? 'GOLD PASS' : 'FREE PASS'} · уровень ${pickedLevel}</small>` +
+    return `<div class="bp-body"><div class="bp-tracks scroll">` +
+      `<div class="bp-names"><i></i><span class="free">FREE PASS</span><span class="gold">GOLD PASS</span></div>${columns}</div>` +
+      `<aside class="bp-preview scroll" style="--r:${info.color}"><small>${track === 'gold' ? 'GOLD PASS' : 'FREE PASS'} · уровень ${pickedLevel}</small>` +
       `<div class="bp-art">${rewardArt(reward)}</div><b>${info.title}</b><p>${info.note}</p>${action}</aside></div>`;
   }
 
   private questList(): string {
     const log = this.eco.quests();
-    return `<div class="bp-quests"><small>Ежедневные задания обновляются в полночь. Награда — XP для уровней пасса.</small>` +
+    return `<div class="bp-quests scroll"><small>Ежедневные задания обновляются в полночь. Награда — XP для уровней пасса.</small>` +
       QUESTS.map((q) => {
         const done = Math.min(q.goal, log.progress[q.id] ?? 0);
         const claimed = log.claimed.includes(q.id);
@@ -1622,6 +1708,7 @@ export class UI {
     this.renderInventory();
     this.renderMarket();
     this.renderPass();
+    this.renderProfile();
     if (!this.levelModal.hidden) this.renderLevels();
     if (!this.caseModal.hidden) this.renderContents();
     if (!this.charmModal.hidden) this.renderCharms();
@@ -1830,7 +1917,7 @@ export class UI {
   }
 
   private closeWindows(): void {
-    for (const el of [this.passModal, this.modeScreen, this.picker, this.sideScreen, this.promoModal,
+    for (const el of [this.passModal, this.profileModal, this.modeScreen, this.picker, this.sideScreen, this.promoModal,
       this.levelModal, this.caseModal, this.charmModal, this.revealModal]) el.hidden = true;
   }
 
