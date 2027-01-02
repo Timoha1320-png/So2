@@ -7,7 +7,7 @@ import { redeemCode } from './dev';
 import {
   AVATARS, FRAMES, NICKNAME_MAX, SEASONS,
   BUY_COLUMNS, BUY_GRENADES, CHARMS, CRAFT_COST, CROSSHAIR_COLORS, DISMANTLE_YIELD, FRAGMENT_PRICES, GRENADES, HUD_BUTTONS, KILL_FLAG_LABELS, KIND_LABELS,
-  LAYOUT_SCALE, MODES, PATTERN_STYLE_LABELS, RARITIES, RARITY_COLORS, SIDES, WEAPONS, kdRatio, sideOfTeam,
+  LAYOUT_SCALE, MODES, FACEIT_THRESHOLDS, RANKED_MODES, PATTERN_STYLE_LABELS, RARITIES, RARITY_COLORS, SIDES, WEAPONS, kdRatio, sideOfTeam,
 } from './types';
 import type { AvatarId, FrameId, SeasonId } from './types';
 import type {
@@ -691,6 +691,24 @@ function morph(from: Element, to: Element): void {
   });
   old.slice(next.length).forEach((node) => node.remove());
 }
+/** круглый значок уровня FACEIT: кольцо заполняется вместе с уровнем */
+const faceitBadge = (level: number, color: string, size = 34): string =>
+  `<span class="fc-badge" style="--c:${color};--p:${level * 10}%;width:${size}px;height:${size}px;font-size:${Math.round(size * 0.44)}px" ` +
+  `title="FACEIT ${level} lvl" aria-label="FACEIT ${level} lvl">${level}</span>`;
+
+const FACEIT_CSS = `
+.fc-badge { display: inline-grid; place-items: center; flex: none; border-radius: 50%; font-weight: 900; color: var(--c); vertical-align: middle;
+  background: radial-gradient(closest-side, #12131c 72%, transparent 74%), conic-gradient(var(--c) var(--p), #ffffff22 0); box-shadow: 0 0 8px var(--c); }
+.fc-card { display: flex; align-items: center; gap: 10px; margin: 8px 0; text-align: left; }
+.fc-card > div { flex: 1; }
+.fc-bar { height: 8px; margin: 4px 0; border-radius: 4px; background: #ffffff22; overflow: hidden; }
+.fc-bar b { display: block; height: 100%; }
+.mode-card .fc-mode { display: flex; justify-content: center; align-items: center; gap: 6px; font-size: 11px; }
+.bp-quests { scroll-behavior: smooth; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+.bp-quests button { touch-action: manipulation; }
+#scoreboard .fc-badge { margin-right: 4px; box-shadow: none; }
+`;
+
 function patch(host: Element, html: string): void {
   const next = host.cloneNode(false) as Element;
   next.innerHTML = html;
@@ -851,6 +869,9 @@ export class UI {
     if (banner) banner.textContent = PASS_NAME;
     this.bindMatchMenu();
     this.bindScoreboard();
+    const style = document.createElement('style');
+    style.textContent = FACEIT_CSS;
+    document.head.appendChild(style);
     this.bindBuyButton();
     this.bindTabs();
     this.bindActions();
@@ -917,11 +938,14 @@ export class UI {
 
   private renderScoreboard(): void {
     const players = this.roster();
+    const { level, color } = this.eco.rank();
+    // боты играют на уровне игрока, поэтому значок у всех один
+    const badge = RANKED_MODES.includes(this.mode) ? faceitBadge(level, color, 18) : '';
     const team = (side: Side) =>
       `<table style="--side:${SIDES[side].color}"><caption>${side}</caption>` +
       `<thead><tr><th>Игрок</th><th>K</th><th>D</th><th>Статус</th></tr></thead><tbody>` +
       players.filter((p) => p.side === side).sort((a, b) => b.kills - a.kills).map((p) =>
-        `<tr class="${p.you ? 'you' : ''} ${p.alive ? '' : 'dead'}"><td>${escapeHtml(p.name)}</td><td>${p.kills}</td>` +
+        `<tr class="${p.you ? 'you' : ''} ${p.alive ? '' : 'dead'}"><td>${badge}${escapeHtml(p.name)}</td><td>${p.kills}</td>` +
         `<td>${this.deaths.get(p.you ? 'you' : `${side}:${p.name}`) ?? 0}</td><td>${p.alive ? 'Жив' : 'Мёртв'}</td></tr>`).join('') +
       `</tbody></table>`;
     const html = team('CT') + team('T');
@@ -1044,8 +1068,17 @@ export class UI {
   private bindModals(): void {
     this.modeScreen.innerHTML =
       `<div class="box wide"><h2>Выберите режим</h2><div class="mode-grid">` +
-      MODES.map((m) => `<button class="mode-card" data-mode-id="${m.id}">${modeArt(m)}<b>${m.name}</b><small>${m.hint}</small></button>`).join('') +
+      MODES.map((m) => `<button class="mode-card" data-mode-id="${m.id}">${modeArt(m)}<b>${m.name}</b><small>${m.hint}</small>` +
+        `${RANKED_MODES.includes(m.id) ? '<span class="fc-mode"></span>' : ''}</button>`).join('') +
       `</div><button data-close>Назад</button></div>`;
+    const paintRanks = (): void => {
+      const { elo, level, color } = this.eco.rank();
+      this.modeScreen.querySelectorAll('.fc-mode').forEach((el) => {
+        el.innerHTML = `${faceitBadge(level, color, 26)}<span>${elo} ELO</span>`;
+      });
+    };
+    paintRanks();
+    this.eco.onChange(paintRanks);
     this.modeScreen.addEventListener('click', (e) => {
       const target = e.target as HTMLElement;
       const pick = target.closest<HTMLElement>('[data-mode-id]');
@@ -1443,8 +1476,19 @@ export class UI {
       `<button data-act="save-name">Сохранить</button></div>` +
       `<div class="mp-row"><span>ID <b>${profile.id}</b> · уровень ${level}</span>` +
       `<button data-act="copy-id">${this.copyNote || 'Копировать'}</button></div></div></div>` +
+      this.rankCard() +
       `<h3>Аватарка</h3><div class="mp-grid avatars">${avatars}</div>` +
       `<h3>Рамка за уровень</h3><div class="mp-grid frames">${frames}</div></div>`);
+  }
+
+  private rankCard(): string {
+    const { elo, level, color } = this.eco.rank();
+    const from = FACEIT_THRESHOLDS[level - 1];
+    const to = FACEIT_THRESHOLDS[level];
+    const part = to ? Math.max(0, Math.min(100, ((elo - from) / (to - from)) * 100)) : 100;
+    return `<div class="fc-card">${faceitBadge(level, color, 52)}<div><b>FACEIT ${level} lvl · ${elo} ELO</b>` +
+      `<div class="fc-bar"><b style="width:${part}%;background:${color}"></b></div>` +
+      `<small>${to ? `До ${level + 1} уровня: ${to - elo} ELO` : 'Максимальный уровень'}</small></div></div>`;
   }
 
   // ---------- Battle Pass ----------
@@ -1525,14 +1569,16 @@ export class UI {
 
   private questList(): string {
     const log = this.eco.quests();
-    return `<div class="bp-quests scroll"><small>Ежедневные задания обновляются в полночь. Награда — XP для уровней пасса.</small>` +
-      QUESTS.map((q) => {
-        const done = Math.min(q.goal, log.progress[q.id] ?? 0);
-        const claimed = log.claimed.includes(q.id);
-        return `<div class="bp-quest"><div><b>${q.title}</b> <small>${done} / ${q.goal} · +${q.xp} XP</small>` +
-          `<i><b style="width:${(done / q.goal) * 100}%"></b></i></div>` +
-          `<button data-quest="${q.id}" ${claimed || done < q.goal ? 'disabled' : ''}>${claimed ? 'Получено' : done < q.goal ? 'В процессе' : 'Забрать'}</button></div>`;
-      }).join('') + `</div>`;
+    const card = (q: (typeof QUESTS)[number]): string => {
+      const done = Math.min(q.goal, log.progress[q.id] ?? 0);
+      const claimed = log.claimed.includes(q.id);
+      return `<div class="bp-quest"><div><b>${q.title}</b> <small>${done} / ${q.goal} · +${q.xp} XP</small>` +
+        `<i><b style="width:${(done / q.goal) * 100}%"></b></i></div>` +
+        `<button data-quest="${q.id}" ${claimed || done < q.goal ? 'disabled' : ''}>${claimed ? '✓ Получено' : done < q.goal ? 'В процессе' : 'Забрать'}</button></div>`;
+    };
+    const group = (period: 'day' | 'week'): string => QUESTS.filter((q) => q.period === period).map(card).join('');
+    return `<div class="bp-quests scroll"><small>Дневные обновляются в полночь, недельные — в понедельник. XP начисляется сразу после выполнения.</small>` +
+      group('day') + group('week') + `</div>`;
   }
 
   // ---------- наборы ----------
