@@ -392,6 +392,8 @@ export class Bot implements Actor {
   private rig: AgentRig;
   private shownWeapon: WeaponId | null = null;
   private walk = 0;
+  /** размах шага 0..1, меняется плавно */
+  private gait = 0;
   private path: THREE.Vector3[] = [];
   private lastGoal = new THREE.Vector3(999, 0, 999);
   private wander = new THREE.Vector3();
@@ -448,6 +450,8 @@ export class Bot implements Actor {
     this.stuck = 0;
     this.repath = 0;
     this.velocity.set(0, 0, 0);
+    this.gait = 0;
+    this.rig.legs[0].rotation.x = this.rig.legs[1].rotation.x = 0;
     this.lastSeen = null;
     this.dash = null;
     this.burst = 0;
@@ -512,6 +516,36 @@ export class Bot implements Actor {
     });
   }
 
+  /**
+   * Один шаг ногами. Коллизии только подправляют его вдоль стены:
+   * за кадр бот никогда не смещается дальше, чем может пробежать.
+   */
+  private walkStep(world: BotWorld, sx: number, sz: number, limit: number): void {
+    const { x, z } = this.pos;
+    const out = this.probe.copy(this.pos);
+    world.map.collide(out, 0.4);
+    const depth = Math.hypot(out.x - x, out.z - z);
+    // уже внутри препятствия (например, после расстановки): выходим из него шагом, а не рывком
+    if (depth > 0.001) {
+      const part = Math.min(1, limit / depth);
+      this.pos.x += (out.x - x) * part;
+      this.pos.z += (out.z - z) * part;
+      return;
+    }
+    const length = Math.hypot(sx, sz);
+    // полный шаг, а если его выталкивает слишком далеко, то скольжение по одной из осей
+    for (const [dx, dz] of [[sx, sz], [sx, 0], [0, sz]]) {
+      const next = this.probe.set(x + dx, this.pos.y, z + dz);
+      world.map.collide(next, 0.4);
+      if (Math.hypot(next.x - x, next.z - z) <= length + 0.001) {
+        this.pos.x = next.x;
+        this.pos.z = next.z;
+        return;
+      }
+    }
+    this.velocity.set(0, 0, 0);
+  }
+
   /** плавное движение: обход по касательной, расталкивание, инерция */
   private steer(world: BotWorld, dt: number, speed: number): void {
     const { x, z } = this.desired;
@@ -541,14 +575,18 @@ export class Bot implements Actor {
         vz += ((this.pos.z - a.pos.z) / d) * (1.1 - d) * 3;
       }
     }
+    // расталкивание не разгоняет бота быстрее его бега
+    const pace = Math.hypot(vx, vz);
+    if (pace > speed) {
+      vx *= speed / pace;
+      vz *= speed / pace;
+    }
     const k = damp(10, dt);
     this.velocity.x += (vx - this.velocity.x) * k;
     this.velocity.z += (vz - this.velocity.z) * k;
     const bx = this.pos.x;
     const bz = this.pos.z;
-    this.pos.x += this.velocity.x * dt;
-    this.pos.z += this.velocity.z * dt;
-    world.map.collide(this.pos, 0.4);
+    this.walkStep(world, this.velocity.x * dt, this.velocity.z * dt, speed * dt);
 
     const wanted = Math.hypot(vx, vz) * dt;
     const done = Math.hypot(this.pos.x - bx, this.pos.z - bz);
@@ -632,8 +670,9 @@ export class Bot implements Actor {
     this.act(dt, world);
     const speed = Math.hypot(this.pos.x - startX, this.pos.z - startZ) / Math.max(dt, 0.001);
     const amp = Math.min(1, speed / 3);
-    this.walk += dt * 9 * amp;
-    const swing = Math.sin(this.walk) * 0.55 * amp;
+    this.gait += (amp - this.gait) * damp(12, dt);
+    this.walk += dt * 9 * this.gait;
+    const swing = Math.sin(this.walk) * 0.55 * this.gait;
     this.rig.legs[0].rotation.x = swing;
     this.rig.legs[1].rotation.x = -swing;
   }
