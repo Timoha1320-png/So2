@@ -17,6 +17,7 @@ import type {
   CharmId, GameMode, GrenadeId, GunId, KillEvent, KnifeId, PatternStyle, Side, Skin, Team, WeaponId,
 } from './types';
 import { initDevMenu } from './dev';
+import { extras } from './extras';
 import { UI, stickerIcon } from './ui';
 
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
@@ -79,6 +80,7 @@ applySettings();
 
 const ui = new UI(eco, startMatch, applySettings);
 initDevMenu(eco);
+extras.init(eco, scene);
 
 // ---------- звук ----------
 let audio: AudioContext | null = null;
@@ -1867,6 +1869,7 @@ function startMatch(m: GameMode, side: Side): void {
   releaseAll();
   clearGrenades();
   playing = true;
+  extras.start();
   ui.showMatch();
   hero.visible = false;
   $('btn-buy').hidden = mode === 'arms';
@@ -1883,6 +1886,7 @@ function startMatch(m: GameMode, side: Side): void {
 function startRound(): void {
   clearGrenades();
   round++;
+  extras.round();
   // новый закуп у каждого бота; в первом раунде только пистолеты
   for (const bot of bots) bot.weapon = botWeapon(bot.side, mode, round === 1);
   if (!player.alive) primary = startPistol();
@@ -1917,6 +1921,7 @@ function finish(won: boolean): void {
   const { elo, level } = eco.rank();
   const change = elo - before;
   const rank = RANKED_MODES.includes(mode) ? ` FACEIT ${level} lvl · ${elo} ELO (${change >= 0 ? '+' : ''}${change}).` : '';
+  extras.end(won, actors().map((a) => ({ actor: a, name: a === player ? $('nickname').textContent ?? '' : (a as Bot).name })));
   ui.showResult(won ? 'Победа' : 'Поражение', `Счёт ${score.ally}:${score.enemy}, ваших убийств: ${player.kills}.${rank} Заберите награду в лобби.`);
 }
 
@@ -1966,6 +1971,8 @@ function damage(
   if (victim === player && attacker !== player && isCrouching && !byGrenade
     && !botMap.lineOfSight(attacker.pos.clone().setY(attacker.pos.y + BOT_AIM), player.pos.clone().setY(player.pos.y + BOT_AIM))) return;
   victim.hp -= amount;
+  if (attacker === player && victim !== player) extras.hit(victim.pos, amount, !!flags.headshot);
+  if (victim === player && attacker !== player) extras.hurt(attacker.pos, player.pos, yaw);
   if (attacker === player && victim !== player) showHitMarker(!!flags.headshot);
   if (victim === player) ui.damageFlash();
   if (victim.hp > 0) return;
@@ -1975,6 +1982,7 @@ function damage(
   if (victim !== player) (victim as Bot).mesh.visible = false;
   else { releaseAll(); throwTime = -1; ui.notice('Вы убиты'); }
   attacker.kills++;
+  extras.kill(attacker, victim, player, !!flags.headshot, !teamAlive(victim.team));
   const nameOf = (a: Actor) => (a === player ? $('nickname').textContent ?? '' : (a as Bot).name);
   ui.killFeed({
     killer: nameOf(attacker), victim: nameOf(victim), killerTeam: attacker.team, victimTeam: victim.team,
@@ -2093,8 +2101,10 @@ function updateRounds(dt: number): void {
     const need = planted ? 5 : 3;
     if (worker === player) ui.notice(`${planted ? 'Разминирование' : 'Установка'} ${Math.min(100, Math.round((progress / need) * 100))}%`, 300);
     if (progress >= need) {
-      if (planted) endRound(enemyOf(attackers), 'Бомба обезврежена');
-      else {
+      if (planted) {
+        if (worker === player) extras.defused(fuse);
+        endRound(enemyOf(attackers), 'Бомба обезврежена');
+      } else {
         planted = worker.pos.clone();
         bomb.position.copy(planted).setY(planted.y + 0.13);
         bomb.visible = true;
@@ -2583,6 +2593,7 @@ function shoot(): void {
       tracer(from, hit ? hit.point : raycaster.ray.at(w.range, new THREE.Vector3()));
     }
     const bot = botOf(hit?.object ?? null);
+    if (hit?.face && !bot && !w.melee) extras.impact(hit.point, hit.face.normal.clone().transformDirection(hit.object.matrixWorld));
     if (bot) {
       const headshot = !!hit.object.userData.head;
       const amount = w.damage * (headshot ? 2.5 : 1) * (wallbang ? 0.5 : 1);
@@ -3423,6 +3434,7 @@ renderer.setAnimationLoop(() => {
   syncSpectatorView(spectating);
   if (inMatch && !paused && !spectating) animateViewModel(dt);
 
+  extras.frame(paused ? 0 : dt, camera, playing && !paused ? bots : [], player.pos, yaw, inMatch);
   renderer.clear();
   renderer.render(scene, camera);
   if (inMatch && (spectating || (player.alive && !scoped))) {
