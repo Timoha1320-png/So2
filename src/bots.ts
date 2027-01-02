@@ -45,6 +45,8 @@ export interface AgentRig {
   legs: THREE.Object3D[];
   /** сюда кладётся оружие */
   hand: THREE.Group;
+  /** шарнир головы: поворачивается отдельно от корпуса */
+  head: THREE.Group;
 }
 
 export function buildAgent(look: Skin, team?: Team, gloves?: [string, string]): AgentRig {
@@ -118,12 +120,17 @@ export function buildAgent(look: Skin, team?: Team, gloves?: [string, string]): 
     part(0.2, 0.16, 0.05, 0, 1.51, 0.17, '#c9c6bd');
     head.push(part(0.22, 0.04, 0.02, 0, 1.75, 0.14, black));
   }
-  head.forEach((m) => (m.userData.head = true));
+  const neck = new THREE.Group();
+  group.add(neck);
+  head.forEach((m) => {
+    m.userData.head = true;
+    neck.add(m);
+  });
 
   const hand = new THREE.Group();
   hand.position.set(0.12, 1.13, 0.34);
   group.add(hand);
-  return { group, legs, hand };
+  return { group, legs, hand, head: neck };
 }
 
 /** Упрощённое оружие в руках, ствол вдоль +Z */
@@ -254,6 +261,11 @@ export function botGoal(bot: Bot, plan: BotPlan): THREE.Vector3 | null {
 }
 
 // ---------- бот ----------
+const angleDiff = (from: number, to: number) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
+const lerpAngle = (from: number, to: number, t: number) => from + angleDiff(from, to) * t;
+const damp = (rate: number, dt: number) => 1 - Math.exp(-rate * dt);
+/** отклонения от курса при обходе препятствия, радианы */
+const AVOID = [0, 0.5, 1, 1.5, 2.1];
 const eye = (a: Actor) => a.pos.clone().setY(a.pos.y + 1.5);
 const AGENTS: Record<Side, Skin[]> = {
   T: [DEFAULT_AGENTS.T, ...SKINS.filter((s) => s.kind === 'agent' && s.side === 'T')],
@@ -289,8 +301,17 @@ export class Bot implements Actor {
   private reloading = 0;
   private stuck = 0;
   private strafe = 1;
+  private velocity = new THREE.Vector3();
+  private desired = new THREE.Vector3();
+  private probe = new THREE.Vector3();
+  private lastSeen: THREE.Vector3 | null = null;
+  private memory = 0;
+  private dash: THREE.Vector3 | null = null;
+  private dashTime = 0;
+  private avoidSide = 1;
+  private avoidTime = 0;
+  private burst = 0;
   private repath = 0;
-  private cover: THREE.Vector3 | null = null;
 
   constructor(public team: Team, public index: number, side: Side = sideOfTeam(team, 'CT'), look?: Skin) {
     this.side = side;
@@ -324,7 +345,11 @@ export class Bot implements Actor {
     this.cooldown = 0;
     this.stuck = 0;
     this.repath = 0;
-    this.cover = null;
+    this.velocity.set(0, 0, 0);
+    this.lastSeen = null;
+    this.dash = null;
+    this.burst = 0;
+    this.rig.head.rotation.y = 0;
     this.mesh.rotation.y = facingOf(this.side);
     this.showWeapon();
   }
@@ -353,39 +378,109 @@ export class Bot implements Actor {
     return safe[0] ?? null;
   }
 
-  private moveTo(world: BotWorld, goal: THREE.Vector3, dt: number): void {
-    // путь пересчитываем не каждый кадр: на iPhone это заметно
-    if (this.lastGoal.distanceTo(goal) > 2 || (!this.path.length && this.repath <= 0)) {
-      this.repath = 0.5;
+  /** задаёт желаемое направление по точкам пути; false — прибыли или пути нет */
+  private moveTo(world: BotWorld, goal: THREE.Vector3): boolean {
+    if (flatDistance(this.pos, goal) < 0.7) return false;
+    if (this.lastGoal.distanceTo(goal) > 2.5 || (!this.path.length && this.repath <= 0)) {
+      this.repath = 0.8;
       this.lastGoal.copy(goal);
       this.path = world.map.findPath(this.pos, goal);
     }
+    while (this.path.length && flatDistance(this.pos, this.path[0]) < 0.7) this.path.shift();
     const next = this.path[0];
-    if (!next) {
-      this.wander.copy(this.pos); // дальше не пройти: в патруле выберем новую точку
-      return;
+    if (!next) return false;
+    this.desired.set(next.x - this.pos.x, 0, next.z - this.pos.z).normalize();
+    return true;
+  }
+
+  /** свободен ли шаг вперёд под углом angle к направлению (x, z) */
+  private clearAhead(world: BotWorld, x: number, z: number, angle: number): boolean {
+    const c = Math.cos(angle);
+    const s = Math.sin(angle);
+    const dx = x * c - z * s;
+    const dz = x * s + z * c;
+    return [0.45, 0.9].every((len) => {
+      this.probe.set(this.pos.x + dx * len, this.pos.y, this.pos.z + dz * len);
+      const px = this.probe.x;
+      const pz = this.probe.z;
+      world.map.collide(this.probe, 0.4);
+      return Math.hypot(this.probe.x - px, this.probe.z - pz) < 0.08;
+    });
+  }
+
+  /** плавное движение: обход по касательной, расталкивание, инерция */
+  private steer(world: BotWorld, dt: number, speed: number): void {
+    const { x, z } = this.desired;
+    let vx = 0;
+    let vz = 0;
+    if (x || z) {
+      this.avoidTime -= dt;
+      let angle = 0;
+      for (const a of AVOID) {
+        // сторону обхода держим, чтобы бот не метался влево-вправо
+        if (this.clearAhead(world, x, z, a * this.avoidSide)) { angle = a * this.avoidSide; break; }
+        if (a && this.avoidTime <= 0 && this.clearAhead(world, x, z, -a * this.avoidSide)) {
+          this.avoidSide *= -1;
+          this.avoidTime = 0.8;
+          angle = a * this.avoidSide;
+          break;
+        }
+      }
+      vx = (x * Math.cos(angle) - z * Math.sin(angle)) * speed;
+      vz = (x * Math.sin(angle) + z * Math.cos(angle)) * speed;
     }
-    const dx = next.x - this.pos.x;
-    const dz = next.z - this.pos.z;
-    const d = Math.hypot(dx, dz);
-    if (d < 0.6) { this.path.shift(); return; }
-    const step = Math.min(d, 3.6 * dt);
+    for (const a of world.actors()) {
+      if (a === this || !a.alive) continue;
+      const d = flatDistance(this.pos, a.pos);
+      if (d > 0.01 && d < 1.1) {
+        vx += ((this.pos.x - a.pos.x) / d) * (1.1 - d) * 3;
+        vz += ((this.pos.z - a.pos.z) / d) * (1.1 - d) * 3;
+      }
+    }
+    const k = damp(10, dt);
+    this.velocity.x += (vx - this.velocity.x) * k;
+    this.velocity.z += (vz - this.velocity.z) * k;
     const bx = this.pos.x;
     const bz = this.pos.z;
-    this.pos.x += (dx / d) * step;
-    this.pos.z += (dz / d) * step;
+    this.pos.x += this.velocity.x * dt;
+    this.pos.z += this.velocity.z * dt;
     world.map.collide(this.pos, 0.4);
-    if (!this.target) this.mesh.rotation.y = Math.atan2(dx, dz);
 
-    this.stuck = Math.hypot(this.pos.x - bx, this.pos.z - bz) < step * 0.3 ? this.stuck + dt : 0;
-    if (this.stuck > 0.6) {
-      this.pos.x += (-dz / d) * 0.5 * this.strafe;
-      this.pos.z += (dx / d) * 0.5 * this.strafe;
-      world.map.collide(this.pos, 0.4);
-      this.strafe *= -1;
-      this.path = [];
+    const wanted = Math.hypot(vx, vz) * dt;
+    const done = Math.hypot(this.pos.x - bx, this.pos.z - bz);
+    this.stuck = wanted > 0 && done < wanted * 0.25 ? this.stuck + dt : 0;
+    if (this.stuck > 0.8) {
       this.stuck = 0;
+      this.path = [];
+      this.dash = null;
+      this.repath = 0;
+      this.avoidSide *= -1;
+      this.wander.copy(this.pos);
     }
+  }
+
+  /** следующая перебежка: укрытие для отхода, позиция для огня или смещение вбок */
+  private planDash(world: BotWorld, t: Actor): void {
+    const retreat = this.hp < (this.side === 'CT' ? 55 : 35) || this.reloading > 0;
+    let spot = retreat ? this.findCover(world, t) : null;
+    if (!spot) {
+      const from = eye(t);
+      const spots = world.map.covers.filter((c) => {
+        const d = flatDistance(this.pos, c);
+        return d > 2 && d < 10 && flatDistance(c, t.pos) > 5 && world.map.lineOfSight(from, c.clone().setY(1.5));
+      });
+      if (spots.length && Math.random() < 0.6) spot = spots[Math.floor(Math.random() * spots.length)];
+    }
+    if (!spot) {
+      const dx = t.pos.x - this.pos.x;
+      const dz = t.pos.z - this.pos.z;
+      const d = Math.hypot(dx, dz) || 1;
+      this.strafe *= -1;
+      spot = new THREE.Vector3(this.pos.x - (dz / d) * this.strafe * 3, 0, this.pos.z + (dx / d) * this.strafe * 3);
+      world.map.collide(spot, 0.5);
+    }
+    this.dash = spot.clone();
+    this.dashTime = 1.6 + Math.random() * 1.4;
   }
 
   update(dt: number, world: BotWorld): void {
@@ -394,9 +489,10 @@ export class Bot implements Actor {
     const startX = this.pos.x;
     const startZ = this.pos.z;
     this.act(dt, world);
-    const moving = Math.hypot(this.pos.x - startX, this.pos.z - startZ) > dt * 0.5;
-    this.walk = moving ? this.walk + dt * 9 : 0;
-    const swing = Math.sin(this.walk) * 0.55;
+    const speed = Math.hypot(this.pos.x - startX, this.pos.z - startZ) / Math.max(dt, 0.001);
+    const amp = Math.min(1, speed / 3);
+    this.walk += dt * 9 * amp;
+    const swing = Math.sin(this.walk) * 0.55 * amp;
     this.rig.legs[0].rotation.x = swing;
     this.rig.legs[1].rotation.x = -swing;
   }
@@ -405,11 +501,11 @@ export class Bot implements Actor {
     this.cooldown -= dt;
     this.think -= dt;
     this.repath -= dt;
-    const tick = this.think <= 0;
-    if (tick) {
+    this.dashTime -= dt;
+    this.memory -= dt;
+    if (this.think <= 0) {
       this.think = 0.2;
       this.pickTarget(world);
-      if (Math.random() < 0.15) this.strafe *= -1;
     }
     if (this.reloading > 0) {
       this.reloading -= dt;
@@ -418,57 +514,89 @@ export class Bot implements Actor {
 
     const w = WEAPONS[this.weapon];
     const t = this.target && this.target.alive ? this.target : null;
+    this.desired.set(0, 0, 0);
+    let face: number | null = null;
+    let speed = 3.6;
 
     if (t) {
-      const dx = t.pos.x - this.pos.x;
-      const dz = t.pos.z - this.pos.z;
-      const d = Math.hypot(dx, dz) || 1;
-      this.mesh.rotation.y = Math.atan2(dx, dz);
-
-      // спецназ осторожнее, террористы давят
-      const retreatHp = this.side === 'CT' ? 55 : 35;
-      if (tick) this.cover = this.hp < retreatHp || this.reloading > 0 ? this.findCover(world, t) : null;
-      const cover = this.cover;
-      if (cover) this.moveTo(world, cover, dt);
-      else if (w.melee || d > w.range * 0.7) this.moveTo(world, t.pos, dt);
+      const d = flatDistance(this.pos, t.pos) || 1;
+      face = Math.atan2(t.pos.x - this.pos.x, t.pos.z - this.pos.z);
+      this.lastSeen = (this.lastSeen ?? new THREE.Vector3()).copy(t.pos);
+      this.memory = 4;
+      if (w.melee || d > w.range * 0.7) this.moveTo(world, t.pos);
       else {
-        this.pos.x += (-dz / d) * this.strafe * 1.2 * dt;
-        this.pos.z += (dx / d) * this.strafe * 1.2 * dt;
-        world.map.collide(this.pos, 0.4);
-      }
-
-      this.reaction -= dt;
-      if (this.reaction <= 0 && this.cooldown <= 0 && this.reloading <= 0 && d <= w.range) {
-        this.cooldown = Math.max(w.interval * BOT_SKILL.interval, BOT_SKILL.minInterval);
-        const chance = w.melee ? BOT_SKILL.meleeHit : THREE.MathUtils.clamp(
-          BOT_SKILL.hitBase - d * BOT_SKILL.hitPerMeter, BOT_SKILL.hitMin, BOT_SKILL.hitMax,
-        );
-        const hit = Math.random() < chance;
-        if (!w.melee) {
-          const end = eye(t);
-          if (!hit) {
-            end.x += (Math.random() - 0.5) * BOT_SKILL.missSpread;
-            end.y += (Math.random() - 0.5) * BOT_SKILL.missSpread * 0.4;
-            end.z += (Math.random() - 0.5) * BOT_SKILL.missSpread;
-          }
-          world.tracer(eye(this).setY(this.pos.y + 1.2), end);
-          if (++this.shots >= w.mag) this.reloading = w.reload;
-        }
-        if (hit) world.damage(this, t, Math.min(BOT_SKILL.damageCap, w.damage * w.pellets * BOT_SKILL.damage));
+        if (!this.dash || this.dashTime <= 0) this.planDash(world, t);
+        // добежав, бот стоит и стреляет до следующей перебежки
+        if (this.dash) this.moveTo(world, this.dash);
+        speed = 3.2;
       }
     } else {
+      this.dash = null;
+      this.burst = 0;
       let goal = world.goal(this);
+      if (!goal && this.lastSeen && this.memory > 0 && flatDistance(this.pos, this.lastSeen) > 1) {
+        goal = this.lastSeen;
+      }
       if (!goal) {
-        if (this.pos.distanceTo(this.wander) < 1.5) {
+        if (flatDistance(this.pos, this.wander) < 1.5) {
           // патруль смещён в сторону спавна противника
           const enemySide = spawnPoints(world.map, otherSide(this.side));
           const points = [...world.map.covers, ...enemySide, ...enemySide];
           this.wander.copy(points[Math.floor(Math.random() * points.length)]);
+          this.repath = 0;
         }
         goal = this.wander;
       }
-      if (flatDistance(this.pos, goal) > 0.8) this.moveTo(world, goal, dt);
-      else this.mesh.rotation.y = facingOf(this.side); // на позиции смотрим в сторону атаки
+      if (!this.moveTo(world, goal)) {
+        if (goal === this.wander) this.wander.copy(this.pos);
+        else face = facingOf(this.side);
+      }
     }
+
+    this.steer(world, dt, speed);
+
+    if (face === null && this.velocity.lengthSq() > 0.4) face = Math.atan2(this.velocity.x, this.velocity.z);
+    let headTurn = 0;
+    if (face !== null) {
+      this.mesh.rotation.y = lerpAngle(this.mesh.rotation.y, face, damp(9, dt));
+      headTurn = THREE.MathUtils.clamp(angleDiff(this.mesh.rotation.y, face), -0.9, 0.9);
+    }
+    this.rig.head.rotation.y = lerpAngle(this.rig.head.rotation.y, headTurn, damp(14, dt));
+    if (t) this.shoot(dt, world, t, face ?? 0);
+  }
+
+  /** стрельба очередями; средний темп тот же, что и при одиночном огне */
+  private shoot(dt: number, world: BotWorld, t: Actor, aim: number): void {
+    const w = WEAPONS[this.weapon];
+    this.reaction -= dt;
+    const d = flatDistance(this.pos, t.pos);
+    if (this.reaction > 0 || this.cooldown > 0 || this.reloading > 0 || d > w.range) return;
+    if (Math.abs(angleDiff(this.mesh.rotation.y, aim)) > 0.3) return; // ещё доворачивается
+
+    const single = Math.max(w.interval * BOT_SKILL.interval, BOT_SKILL.minInterval);
+    const size = w.melee || w.slot === 'sniper' || w.slot === 'pistol' ? 1 : 3;
+    if (this.burst <= 0) this.burst = size;
+    this.burst--;
+    this.cooldown = this.burst > 0 ? single * 0.35 : single * (size - 0.35 * (size - 1));
+
+    const chance = w.melee ? BOT_SKILL.meleeHit : THREE.MathUtils.clamp(
+      BOT_SKILL.hitBase - d * BOT_SKILL.hitPerMeter, BOT_SKILL.hitMin, BOT_SKILL.hitMax,
+    );
+    const hit = Math.random() < chance;
+    if (!w.melee) {
+      const end = eye(t);
+      if (!hit) {
+        end.x += (Math.random() - 0.5) * BOT_SKILL.missSpread;
+        end.y += (Math.random() - 0.5) * BOT_SKILL.missSpread * 0.4;
+        end.z += (Math.random() - 0.5) * BOT_SKILL.missSpread;
+      }
+      world.tracer(eye(this).setY(this.pos.y + 1.2), end);
+      if (++this.shots >= w.mag) {
+        this.reloading = w.reload;
+        this.burst = 0;
+        this.dashTime = 0; // на перезарядке сразу уходим в укрытие
+      }
+    }
+    if (hit) world.damage(this, t, Math.min(BOT_SKILL.damageCap, w.damage * w.pellets * BOT_SKILL.damage));
   }
 }
