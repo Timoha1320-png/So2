@@ -193,8 +193,14 @@ const LOADOUTS: Record<Side, WeaponId[]> = {
 /** вызывается для каждого бота отдельно, каждый раунд заново */
 export const botWeapon = (side: Side, mode: GameMode, pistolRound = false): WeaponId => {
   applyFaceit(mode);
-  const list = (pistolRound ? PISTOLS : LOADOUTS)[side];
+  const list = (pistolRound ? PISTOLS : faceit >= 5 ? ELITE : LOADOUTS)[side];
   return list[Math.floor(Math.random() * list.length)];
+};
+
+/** с 5 уровня: только штурмовые и снайперские винтовки */
+const ELITE: Record<Side, WeaponId[]> = {
+  T: ['akr', 'akr', 'val', 'val', 'awm', 'm110'],
+  CT: ['m4', 'm4', 'm4a1', 'm4a1', 'awm', 'm110'],
 };
 
 // ---------- компактная арена для дуэли ----------
@@ -267,9 +273,9 @@ const tier = (
 const NORMAL = tier([BOT_SKILL.reactionMin, BOT_SKILL.reactionMax], BOT_SKILL.hitBase, BOT_SKILL.hitMax,
   BOT_SKILL.hitPerMeter, BOT_SKILL.missSpread, BOT_SKILL.damage, 0, 1, 9, 3.6, 45);
 const EASY = tier([0.9, 1.1], 0.4, 0.32, 0.01, 5, 0.3, 0, 0.2, 7, 3.3, 40);
-const MEDIUM = tier([0.6, 0.7], 0.58, 0.5, 0.01, 2.8, 0.38, 0.03, 1, 10, 3.6, 50);
-const HARD = tier([0.31, 0.39], 0.7, 0.62, 0.008, 1.8, 0.45, 0.12, 1, 14, 4.1, 58);
-const PRO = tier([0.16, 0.2], 0.82, 0.76, 0.006, 1.1, 0.5, 0.3, 1, 20, 4.4, 65);
+const MEDIUM = tier([0.6, 0.7], 0.58, 0.5, 0.01, 2.8, 0.38, 0.03, 1, 10, 3.8, 85);
+const HARD = tier([0.31, 0.39], 0.7, 0.62, 0.008, 1.8, 0.45, 0.12, 1, 14, 4.2, 95);
+const PRO = tier([0.16, 0.2], 0.82, 0.76, 0.006, 1.1, 0.5, 0.3, 1, 20, 4.5, 100);
 
 let skill = NORMAL;
 let faceit = 0; // 0 — не соревновательный режим
@@ -283,7 +289,8 @@ function applyFaceit(mode: GameMode): void {
   try {
     // рейтинг именно выбранного режима
     const save = JSON.parse(localStorage.getItem('barkhan-save-v1') ?? '{}');
-    elo = Number(save.ratings?.[mode]?.elo ?? save.elo) || ELO_START;
+    const key = mode === 'defuse' ? 'competitive' : mode;
+    elo = Number(save.ranks?.[key]?.elo ?? save.elo) || ELO_START;
   } catch { /* нет сохранения */ }
   faceit = faceitLevel(elo);
   skill = faceit >= 9 ? PRO : faceit >= 6 ? HARD : faceit >= 4 ? MEDIUM : EASY;
@@ -314,6 +321,8 @@ export function botGoal(bot: Bot, plan: BotPlan): THREE.Vector3 | null {
   const { mode, map, planted } = plan;
   applyFaceit(mode);
 
+  // с 5 уровня в дуэли не стоят на позиции, а идут искать игрока
+  if (mode === 'duel' && faceit >= 5) return null;
   if (mode === 'duel') {
     // пара расходится по двум флангам и сходится в центре
     const lane = bot.index % 2 ? 11 : -11;
@@ -403,6 +412,7 @@ export class Bot implements Actor {
   private avoidSide = 1;
   private avoidTime = 0;
   private burst = 0;
+  private burstSize = 1;
   private repath = 0;
 
   constructor(public team: Team, public index: number, side: Side = sideOfTeam(team, 'CT'), look?: Skin) {
@@ -584,6 +594,36 @@ export class Bot implements Actor {
     this.dashTime = faceit >= 6 ? 0.5 + Math.random() * 0.5 : 1.6 + Math.random() * 1.4;
   }
 
+  /** дальность огня: с 5 уровня винтовки достают на всю карту */
+  private reach(): number {
+    const w = WEAPONS[this.weapon];
+    return faceit >= 5 && (w.slot === 'rifle' || w.slot === 'sniper') ? Math.max(w.range, 100) : w.range;
+  }
+
+  /** широкий выход: быстрый стрейф влево-вправо с продвижением к цели */
+  private peek(world: BotWorld, t: Actor, d: number): void {
+    const arrived = this.dash !== null && flatDistance(this.pos, this.dash) < 0.6;
+    if (!this.dash || this.dashTime <= 0 || arrived) {
+      const dx = (t.pos.x - this.pos.x) / d;
+      const dz = (t.pos.z - this.pos.z) / d;
+      const push = d > 14 ? 1.5 : 0;
+      const side = 2.5 + Math.random() * 1.5;
+      const from = eye(t);
+      this.strafe *= -1;
+      const spotAt = (dir: number): THREE.Vector3 => {
+        const p = new THREE.Vector3(this.pos.x - dz * dir * side + dx * push, this.pos.y, this.pos.z + dx * dir * side + dz * push);
+        world.map.collide(p, 0.5);
+        return p;
+      };
+      let spot = spotAt(this.strafe);
+      // не уходим за стену: если оттуда цель не видна, шагаем в другую сторону
+      if (!world.map.lineOfSight(from, spot.clone().setY(this.pos.y + 1.5))) spot = spotAt(-this.strafe);
+      this.dash = spot;
+      this.dashTime = 0.35 + Math.random() * 0.4;
+    }
+    this.desired.set(this.dash.x - this.pos.x, 0, this.dash.z - this.pos.z).normalize();
+  }
+
   update(dt: number, world: BotWorld): void {
     if (!this.alive) return;
     this.showWeapon();
@@ -623,8 +663,9 @@ export class Bot implements Actor {
       const d = flatDistance(this.pos, t.pos) || 1;
       face = Math.atan2(t.pos.x - this.pos.x, t.pos.z - this.pos.z);
       this.lastSeen = (this.lastSeen ?? new THREE.Vector3()).copy(t.pos);
-      this.memory = 4;
-      if (w.melee || d > w.range * 0.7) this.moveTo(world, t.pos);
+      this.memory = faceit >= 5 ? 7 : 4;
+      if (w.melee || d > this.reach() * (faceit >= 5 ? 0.95 : 0.7)) this.moveTo(world, t.pos);
+      else if (faceit >= 5 && this.reloading <= 0) this.peek(world, t, d);
       else {
         if (!this.dash || this.dashTime <= 0) this.planDash(world, t);
         // добежав, бот стоит и стреляет до следующей перебежки
@@ -634,7 +675,9 @@ export class Bot implements Actor {
     } else {
       this.dash = null;
       this.burst = 0;
-      let goal = world.goal(this);
+      // с 5 уровня сначала проверяют место, где видели врага
+      const hunt = faceit >= 5 && this.lastSeen && this.memory > 0 && flatDistance(this.pos, this.lastSeen) > 2;
+      let goal = hunt ? this.lastSeen : world.goal(this);
       if (!goal && this.lastSeen && this.memory > 0 && flatDistance(this.pos, this.lastSeen) > 1) {
         goal = this.lastSeen;
       }
@@ -671,17 +714,23 @@ export class Bot implements Actor {
     const w = WEAPONS[this.weapon];
     this.reaction -= dt;
     const d = flatDistance(this.pos, t.pos);
-    if (this.reaction > 0 || this.cooldown > 0 || this.reloading > 0 || d > w.range) return;
+    if (this.reaction > 0 || this.cooldown > 0 || this.reloading > 0 || d > this.reach()) return;
     if (Math.abs(angleDiff(this.mesh.rotation.y, aim)) > 0.3) return; // ещё доворачивается
 
     const single = Math.max(w.interval * BOT_SKILL.interval, BOT_SKILL.minInterval);
-    const size = w.melee || w.slot === 'sniper' || w.slot === 'pistol' ? 1 : 3;
-    if (this.burst <= 0) this.burst = size;
+    const one = w.melee || w.slot === 'sniper' || w.slot === 'pistol';
+    if (this.burst <= 0) {
+      this.burstSize = one ? 1 : faceit >= 5 ? 2 + Math.floor(Math.random() * 2) : 3;
+      this.burst = this.burstSize;
+    }
+    const size = this.burstSize;
     this.burst--;
     this.cooldown = this.burst > 0 ? single * 0.35 : single * (size - 0.35 * (size - 1));
 
+    // прицельный огонь вдаль: у сильных ботов шанс не падает до минимума
+    const floor = faceit >= 9 ? 0.3 : faceit >= 6 ? 0.22 : faceit >= 5 ? 0.16 : BOT_SKILL.hitMin;
     const chance = w.melee ? BOT_SKILL.meleeHit : THREE.MathUtils.clamp(
-      skill.hitBase - d * skill.perMeter, BOT_SKILL.hitMin, skill.hitMax,
+      skill.hitBase - d * skill.perMeter, floor, skill.hitMax,
     );
     const hit = Math.random() < chance;
     if (!w.melee) {
