@@ -2403,15 +2403,13 @@ function readCheats(): void {
   if (now - cheatsRead < 300) return;
   cheatsRead = now;
   try {
-    const saved = JSON.parse(localStorage.getItem('standvibe-dev-cheats') ?? '{}');
+    const saved = JSON.parse(localStorage.getItem('standvibe-dev-cheats-v2') ?? '{}');
     cheats.wallhack = saved?.wallhack === true;
     cheats.aimbot = saved?.aimbot === true;
   } catch {
     cheats.wallhack = cheats.aimbot = false;
   }
 }
-// WH и аимбот рисуются и работают здесь: старые перехватчики из dev.ts на игровой сцене отключаем
-scene.onBeforeRender = () => {};
 
 const aliveEnemies = (): Bot[] => bots.filter((b) => b.alive && b.team !== player.team);
 
