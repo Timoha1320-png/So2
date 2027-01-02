@@ -1,3 +1,4 @@
+import { controls, requestGyro, setControls } from './economy';
 import { XP_PER_LEVEL } from './economy';
 import { MAX_ACCOUNTS } from './types';
 import {
@@ -191,16 +192,22 @@ function skinFill(
   [a, b]: [string, string], style?: PatternStyle, glow = b, pattern?: number,
 ): { defs: string; fill: string } {
   const t = pattern === undefined ? null : patternTransform(pattern);
-  const look = style ?? (t ? 'carbon' : 'solid');
+  const look = t && (!style || style === 'solid') ? 'carbon' : style ?? 'solid';
   // без стиля (килл-фид, иконки закупки) — ровный цвет
   if (look === 'solid') return { defs: '', fill: a };
   const id = `pat${++patternSeq}`;
   const move = t
-    ? `translate(${(t.offsetX * 64).toFixed(2)} ${(t.offsetY * 64).toFixed(2)}) rotate(${((t.rotation * 180) / Math.PI).toFixed(1)}) scale(.55)`
+    ? `translate(${(t.offsetX * 64).toFixed(2)} ${(t.offsetY * 64).toFixed(2)}) rotate(${((t.rotation * 180) / Math.PI).toFixed(1)}) scale(${(0.45 + t.offsetY * 0.4).toFixed(2)})`
     : 'scale(.55)';
+  // номер паттерна сдвигает и поворачивает цветной градиент поверх узора
+  const shift = t
+    ? `<linearGradient id="${id}g" gradientTransform="rotate(${Math.round(t.offsetY * 360)} .5 .5)">` +
+      `<stop offset="0" stop-color="${a}" stop-opacity="0"/><stop offset="${t.offsetX.toFixed(3)}" stop-color="${glow}" stop-opacity=".85"/>` +
+      `<stop offset="1" stop-color="${b}" stop-opacity="0"/></linearGradient>`
+    : '';
   return {
-    defs: `<defs><pattern id="${id}" width="64" height="64" patternUnits="userSpaceOnUse" patternTransform="${move}">` +
-      `${skinArt(id, a, b, glow, look)}</pattern></defs>`,
+    defs: `<defs>${shift}<pattern id="${id}" width="64" height="64" patternUnits="userSpaceOnUse" patternTransform="${move}">` +
+      `${skinArt(id, a, b, glow, look)}${t ? `<rect width="64" height="64" fill="url(#${id}g)"/>` : ''}</pattern></defs>`,
     fill: `url(#${id})`,
   };
 }
@@ -885,6 +892,8 @@ export class UI {
     this.bindProfile();
     this.bindSettings($('tab-settings'));
     this.bindSettings(this.pauseMenu);
+    // после перезагрузки iOS просит разрешение заново: берём его с первого нажатия
+    if (controls.gyro) document.addEventListener('click', () => void requestGyro(), { once: true, capture: true });
     this.fillFilters();
     this.renderSettings();
     eco.onChange(() => this.render());
@@ -1724,7 +1733,12 @@ export class UI {
       video: ['ВИДЕО',
         quality('detail', 'Детализация') + quality('resolution', 'Разрешение и дальность') +
         `<p>Текстуры карты меняются после перезапуска игры.</p>`],
-      controls: ['УПРАВЛЕНИЕ', range('sensitivity', 'Чувствительность камеры', 0.2, 3, 0.1, s.sensitivity) +
+      controls: ['УПРАВЛЕНИЕ', range('sensitivity', 'Общая чувствительность', 0.2, 3, 0.1, s.sensitivity) +
+        range('ads', 'Чувствительность в прицеле', 0.1, 2.5, 0.1, controls.ads) +
+        range('smooth', 'Плавность камеры, %', 0, 100, 5, controls.smooth) +
+        range('accel', 'Ускорение свайпа', 0, 2, 0.1, controls.accel) +
+        `<div class="set-row">Гироскоп<button data-gyro class="${controls.gyro ? 'active' : ''}">${controls.gyro ? 'Вкл' : 'Выкл'}</button></div>` +
+        range('gyroSens', 'Чувствительность гироскопа', 0.2, 3, 0.1, controls.gyroSens) +
         `<div class="set-row">Расположение и размер кнопок<button data-layout>Изменить</button></div>`],
       sound: ['ЗВУК', range('volume', 'Громкость', 0, 1, 0.1, s.volume)],
       stats: ['СТАТИСТИКА', this.statsPage()],
@@ -1757,6 +1771,11 @@ export class UI {
       const input = e.target as HTMLInputElement;
       const key = input.dataset.set;
       if (!key) return;
+      if (key === 'ads' || key === 'smooth' || key === 'accel' || key === 'gyroSens') {
+        input.closest('.set-row')!.querySelector('b')!.textContent = input.value;
+        setControls({ [key]: Number(input.value) });
+        return;
+      }
       if (key === 'dot') this.eco.setSettings({ crosshair: { dot: input.checked } });
       else {
         const value = Number(input.value);
@@ -1769,6 +1788,19 @@ export class UI {
     root.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button');
       if (!btn) return;
+      if (btn.hasAttribute('data-gyro')) {
+        if (controls.gyro) {
+          setControls({ gyro: false });
+          this.renderSettings();
+        } else {
+          void requestGyro().then((ok) => {
+            setControls({ gyro: ok });
+            if (!ok) window.alert('Safari не дал доступ к датчикам движения. Перезагрузите страницу и разрешите доступ.');
+            this.renderSettings();
+          });
+        }
+        return;
+      }
       if (btn.hasAttribute('data-layout')) {
         this.openEditor();
         return;
