@@ -1145,6 +1145,44 @@ const rightRest = new THREE.Vector3();
 
 viewModel.scale.setScalar(VIEW_SCALE);
 const GUN_POS = new THREE.Vector3(0.16, -0.17, -0.46);
+/**
+ * Нож: кулак встаёт на y −0.11, z −0.42 от камеры. Кулак смещён от начала viewModel
+ * на VIEW_SCALE * (−0.04, 0.03, 0.15), поэтому это смещение вычтено.
+ */
+const KNIFE_POS = new THREE.Vector3(0.16, -0.11 - VIEW_SCALE * 0.03, -0.42 - VIEW_SCALE * 0.15);
+/** лёгкий поворот клинка вверх (x) и влево (y) */
+const KNIFE_TILT = new THREE.Euler(0.08, 0.12, 0);
+/** KNIFE_POS с подъёмом под конкретный нож: считается в fitKnife */
+const knifeRest = KNIFE_POS.clone();
+/** ниже этой доли полуэкрана нож и кисти в покое не опускаются; остаток — запас на шаг и покачивание */
+const KNIFE_EDGE = 0.84;
+
+/**
+ * Поднимает нож, пока он и обе кисти не окажутся на экране целиком. Предплечья не считаются: они уходят за край.
+ * Угол обзора по вертикали постоянный, поэтому результат один на любом экране.
+ */
+function fitKnife(parts: THREE.Object3D[]): void {
+  viewModel.position.copy(KNIFE_POS);
+  viewModel.rotation.copy(KNIFE_TILT);
+  viewModel.updateMatrixWorld(true);
+  const slope = Math.tan(THREE.MathUtils.degToRad(viewCamera.fov / 2)) * KNIFE_EDGE;
+  const point = new THREE.Vector3();
+  let lift = 0;
+  for (const part of parts) {
+    part.traverse((o) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      o.geometry.computeBoundingBox();
+      const { min, max } = o.geometry.boundingBox!;
+      for (let i = 0; i < 8; i++) {
+        point.set(i & 1 ? max.x : min.x, i & 2 ? max.y : min.y, i & 4 ? max.z : min.z).applyMatrix4(o.matrixWorld);
+        lift = Math.max(lift, point.z * slope - point.y);
+      }
+    });
+  }
+  // не выше: иначе нож закроет прицел
+  knifeRest.copy(KNIFE_POS).y += Math.min(lift, 0.08);
+}
+
 /** положение при прицеливании: считается под текущее оружие в buildViewModel */
 const adsPos = new THREE.Vector3();
 /** плавный переход в прицел, 0–1 */
@@ -1363,6 +1401,8 @@ function buildViewModel(): void {
     });
     rightRest.copy(rightArm.position);
     leftRest.copy(leftArm.position);
+    // первый ребёнок руки — кисть
+    fitKnife([...model.spins, rightArm.children[0], leftArm.children[0]]);
     return;
   }
 
@@ -1392,7 +1432,7 @@ function buildViewModel(): void {
   const rig = new THREE.Group();
   rig.position.set(-0.04, 0.03, 0.15).sub(rightRest);
   // свободная рука с ножом: около (-0.18, -0.17, -0.40) от камеры
-  if (w.melee) leftRest.set(-0.62, 0, 0.11).sub(rig.position);
+  if (w.melee) leftRest.set(-0.56, 0.03, 0.08).sub(rig.position);
   else if (pistol) leftRest.copy(rightRest).add(new THREE.Vector3(-0.003, -0.017, -0.002));
   else leftRest.set(0, -0.006, Math.max(-0.22, 0.17 - (GUNS[id as GunId]?.[0] ?? 0.5)));
   if (!w.melee && hasReflex(id)) {
@@ -1402,6 +1442,7 @@ function buildViewModel(): void {
   leftArm.position.copy(leftRest);
   rig.add(model.group, rightArm, leftArm);
   viewModel.add(rig);
+  if (w.melee) fitKnife([model.group, rightArm.children[0], leftArm.children[0]]);
 }
 
 // ---------- оперативники ----------
@@ -2618,15 +2659,16 @@ function animateKnife(m: Model, pose: Pose): void {
     pose.rot.y += strike * 0.3;
   } else {
     pose.pos.x += strike * (side * sweep * 0.14 - 0.13);
-    pose.pos.y += strike * (sweep * 0.07 + 0.04);
+    pose.pos.y += strike * (sweep * 0.05 + 0.06);
     pose.pos.z -= strike * 0.14;
     pose.rot.z += strike * side * sweep * 1.1;
     pose.rot.y += strike * (0.5 - side * sweep * 0.5);
-    pose.rot.x -= strike * (knife === 'kukri' ? 0.8 : 0.35);
+    pose.rot.x -= strike * (knife === 'kukri' ? 0.4 : 0.15);
   }
   // осмотр: нож перед камерой, сначала одним боком, потом другим
   pose.pos.x += (0.07 - pose.pos.x) * show;
-  pose.pos.y += (-0.13 - pose.pos.y) * show;
+  pose.pos.y += (knifeRest.y + 0.025 - pose.pos.y) * show;
+  pose.pos.z -= 0.08 * show; // дальше от камеры: вращение помещается целиком
   const flipSides = Math.sin(t * Math.PI * 2) * show;
   if (style !== 'flip') {
     pose.rot.y += flipSides * 0.8;
@@ -2770,8 +2812,9 @@ function animateViewModel(dt: number): void {
   // в прицеле покачивание гаснет, чтобы кольцо оставалось на крестике
   const calm = 1 - adsT * (hasReflex(player.weapon) ? 1 : 0.6);
   const breathe = Math.sin(clock.elapsedTime * 1.6) * 0.002;
-  const pose: Pose = { pos: GUN_POS.clone(), rot: new THREE.Euler() };
-  pose.pos.lerp(adsPos, adsT);
+  const blade = !nade && WEAPONS[player.weapon].melee;
+  const pose: Pose = { pos: (blade ? knifeRest : GUN_POS).clone(), rot: blade ? KNIFE_TILT.clone() : new THREE.Euler() };
+  if (!blade) pose.pos.lerp(adsPos, adsT);
   // ствол чуть довёрнут к центру, чтобы была видна левая рука на цевье
   if (!nade && !WEAPONS[player.weapon].melee) pose.rot.y += 0.06 * (1 - adsT);
   pose.pos.x += Math.sin(bobPhase) * 0.014 * bobAmount * calm - swayX * calm;
@@ -2894,9 +2937,11 @@ function syncSpectatorView(watching: boolean): void {
   if (!key || !spectated) return;
   // пока есть цель, оружие поднято ближе к центру
   const aiming = !!spectated.target?.alive;
-  viewModel.position.copy(GUN_POS);
+  const blade = WEAPONS[spectated.weapon].melee;
+  viewModel.position.copy(blade ? knifeRest : GUN_POS);
   if (aiming) viewModel.position.x *= 0.7;
   viewModel.rotation.set(0, aiming ? 0.03 : 0.1, 0);
+  if (blade) viewModel.rotation.copy(KNIFE_TILT);
 }
 
 // ---------- свет и мягкие тени ----------
