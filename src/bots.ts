@@ -729,16 +729,22 @@ export class Bot implements Actor {
 
     // прицельный огонь вдаль: у сильных ботов шанс не падает до минимума
     const floor = faceit >= 9 ? 0.3 : faceit >= 6 ? 0.22 : faceit >= 5 ? 0.16 : BOT_SKILL.hitMin;
+    // дальний разброс: 0 до 25 м, дальше растёт и к 60 м достигает предела
+    const far = THREE.MathUtils.clamp((d - 25) / 35, 0, 1);
+    // снайперские винтовки теряют меньше
+    const drift = w.slot === 'sniper' ? far * 0.4 : far;
     const chance = w.melee ? BOT_SKILL.meleeHit : THREE.MathUtils.clamp(
       skill.hitBase - d * skill.perMeter, floor, skill.hitMax,
-    );
+    ) * (1 - 0.55 * drift);
     const hit = Math.random() < chance;
     if (!w.melee) {
       const end = eye(t);
       if (!hit) {
-        end.x += (Math.random() - 0.5) * skill.spread;
-        end.y += (Math.random() - 0.5) * skill.spread * 0.4;
-        end.z += (Math.random() - 0.5) * skill.spread;
+        // угол разброса растёт с дистанцией, поэтому промах в метрах растёт ещё быстрее
+        const spread = skill.spread * (1 + Math.max(0, d - 25) * 0.04) + d * drift * 0.05;
+        end.x += (Math.random() - 0.5) * spread;
+        end.y += (Math.random() - 0.5) * spread * 0.4;
+        end.z += (Math.random() - 0.5) * spread;
       }
       world.tracer(eye(this).setY(this.pos.y + 1.2), end);
       if (++this.shots >= w.mag) {
@@ -749,7 +755,8 @@ export class Bot implements Actor {
     }
     if (!hit) return;
     const base = Math.min(BOT_SKILL.damageCap, w.damage * w.pellets * skill.damage);
-    const head = !w.melee && Math.random() < skill.head;
+    // вдаль хедшоты редкие: на пределе остаётся четверть обычного шанса
+    const head = !w.melee && Math.random() < skill.head * (1 - 0.75 * drift);
     world.damage(this, t, head ? Math.min(100, base * 2.5) : base);
   }
 }
