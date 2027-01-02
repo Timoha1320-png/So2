@@ -4,7 +4,7 @@ import {
 } from './types';
 import type {
   ButtonLayout, CaseDef, CaseResult, CharmId, Crosshair, Currency, GloveModel, GrenadeId, Headgear, HudButtonId, HudLayout,
-  Item, ItemKind, KnifeId, LevelInfo, MarketLot, MarketState, PassReward, PassStatus, PatternStyle, PlayerStats, PromoResult, Quality,
+  Item, ItemKind, KnifeId, LevelInfo, MarketLot, MarketState, PassStatus, PatternStyle, PlayerStats, PromoResult, Quality,
   Rarity, Reward, SaveData, Settings, Side, Skin, WeaponId,
 } from './types';
 
@@ -362,6 +362,20 @@ export const SKINS: Skin[] = [
     ['batrider', 'Batrider', 'Rare', '#3b0764', '#a3e635'], ['madsanta', 'Mad Santa', 'Legendary', '#166534', '#dc2626']),
 ];
 
+// ---------- без примитивных раскрасок ----------
+/** однотонные скины (и старые без стиля) получают многослойный рисунок; id и порядок не меняются, инвентарь цел */
+const RICH_STYLE: Record<Rarity, PatternStyle> = {
+  Common: 'carbon', Uncommon: 'carbon', Rare: 'gradient', Epic: 'neon', Legendary: 'dragon', Arcane: 'dragon', Nameless: 'gold',
+};
+const lighten = (hex: string): string =>
+  `#${[1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * 0.45 + 255 * 0.55).toString(16).padStart(2, '0')).join('')}`;
+for (const s of SKINS) {
+  if (s.kind !== 'weapon' && s.kind !== 'knife' && s.kind !== 'gloves' && s.kind !== 'grenade') continue;
+  if (s.style && s.style !== 'solid') continue;
+  s.style = s.starter ? 'carbon' : RICH_STYLE[s.rarity];
+  s.glow ??= lighten(s.colors[1]);
+}
+
 /** Агенты по умолчанию, в инвентаре не лежат. T: оранжевая куртка и арафатка */
 export const DEFAULT_AGENT: Skin = agent('default', 'Новобранец', 'T', 'Common', 'shemagh', '#b4552f', '#4a4b38');
 /** CT: шлем и балаклава */
@@ -669,6 +683,13 @@ CHARM_PACKS.forEach(([id, name, a, b, own]) => CASES.push({
   pool: [], charms: [...BASE_CHARMS, own], colors: [a, b],
 }));
 
+/** главный приз Gold Pass: только ножи, в магазине не продаётся */
+export const FINAL_CASE_ID = 'winter-shine-k';
+export const PASS_ONLY_CASES = new Set([FINAL_CASE_ID]);
+CASES.push(goldCase(FINAL_CASE_ID, 'Winter Shine: финальный ножевой кейс',
+  ids(CATALOG.filter((s) => s.kind === 'knife' && (s.rarity === 'Arcane' || s.rarity === 'Nameless'))),
+  '#0c4a6e', '#fde68a', { price: 350, weights: [0, 0, 0, 0, 0, 65, 35] }));
+
 /** редкость, с которой кейс выпадает из Gift Box */
 const CASE_RARITY: Record<string, Rarity> = {
   caravan: 'Common', oasis: 'Common', storm: 'Uncommon', stickers: 'Uncommon',
@@ -873,13 +894,101 @@ export function saveCustomPromo(word: string, reward: Reward): void {
 /** эти коды можно вводить сколько угодно раз */
 const REPEATABLE_CODES = new Set(['ZEROGOLD']);
 
-export const PASS_REWARDS: PassReward[] = [
+// ---------- Battle Pass «WINTER SHINE» ----------
+export const PASS_NAME = 'WINTER SHINE';
+export const PASS_LEVELS = 45;
+export const GOLD_PASS_PRICE = 1200;
+export type PassTrack = 'free' | 'gold';
+export type PassItem = Reward & { level: number };
+
+const FREE_SKINS = ['m16-winter', 'famas-olive', 'usp-chrome', 'mp5-police', 'sm1014-forest', 'akr12-jungle'];
+const FREE_BOXES = ['caravan', 'oasis', 'storm', 'osiris', 'revenge', 'fable-b', 'sharp-b'];
+
+/** первые 15 уровней прежние, чтобы полученные награды совпадали с сохранением */
+export const PASS_REWARDS: PassItem[] = [
   { level: 1, silver: 300 }, { level: 2, gold: 10 }, { level: 3, caseId: 'caravan' },
   { level: 4, silver: 500 }, { level: 5, gold: 25 }, { level: 6, caseId: 'oasis' },
   { level: 7, silver: 700 }, { level: 8, gold: 35 }, { level: 9, caseId: 'stickers' },
   { level: 10, caseId: 'storm' }, { level: 11, silver: 1000 }, { level: 12, gold: 50 },
   { level: 13, caseId: 'division' }, { level: 14, gold: 75 }, { level: 15, caseId: 'dynasty' },
+  // 16–45: по кругу серебро, бокс, базовый скин, фрагменты, серебро
+  ...Array.from({ length: PASS_LEVELS - 15 }, (_, i): PassItem => {
+    const level = i + 16;
+    const turn = Math.floor(i / 5);
+    const variants: Reward[] = [
+      { silver: 600 + level * 25 },
+      { caseId: FREE_BOXES[turn % FREE_BOXES.length] },
+      { skinId: FREE_SKINS[turn % FREE_SKINS.length] },
+      { fragments: { [turn % 2 ? 'Rare' : 'Uncommon']: 4 } },
+      { silver: 900 + level * 30 },
+    ];
+    return { level, ...variants[i % 5] };
+  }),
 ];
+
+/** крупные награды Gold Pass на круглых уровнях */
+const GOLD_MILESTONES: Record<number, Reward> = {
+  1: { skinId: 'm4-samurai' }, 5: { skinId: 'm16-crypt' }, 10: { skinId: 'fiveseven-circuit' },
+  15: { skinId: 'm4a1-wyvern' }, 20: { skinId: 'm16-royal' }, 25: { skinId: 'val-void' },
+  30: { skinId: 'mp5-hydra' }, 35: { skinId: 'akr-dragonfire' }, 40: { skinId: 'butterfly-neonwing' },
+  45: { caseId: FINAL_CASE_ID },
+};
+const GOLD_CYCLE: Reward[] = [
+  { caseId: 'aurora-ct' }, { silver: 1500 }, { charmId: 'snowflake' }, { fragments: { Epic: 3 } },
+  { caseId: 'winter-c' }, { gold: 30 }, { caseId: 'aurora-t' }, { skinId: 'sticker-santa' },
+  { silver: 2000 }, { caseId: 'grip' }, { fragments: { Legendary: 2 } }, { caseId: 'stickers' },
+];
+export const GOLD_PASS_REWARDS: PassItem[] = Array.from({ length: PASS_LEVELS }, (_, i) => ({
+  level: i + 1, ...(GOLD_MILESTONES[i + 1] ?? GOLD_CYCLE[i % GOLD_CYCLE.length]),
+}));
+export const passRewards = (track: PassTrack): PassItem[] => (track === 'gold' ? GOLD_PASS_REWARDS : PASS_REWARDS);
+
+// ---------- ежедневные задания ----------
+export type QuestId = 'kills' | 'headshots' | 'wins' | 'matches' | 'knife';
+export const QUESTS: { id: QuestId; title: string; goal: number; xp: number }[] = [
+  { id: 'kills', title: 'Сделать 15 убийств', goal: 15, xp: 600 },
+  { id: 'headshots', title: 'Убить 5 противников в голову', goal: 5, xp: 500 },
+  { id: 'wins', title: 'Победить в 2 матчах', goal: 2, xp: 700 },
+  { id: 'matches', title: 'Сыграть 3 матча', goal: 3, xp: 400 },
+  { id: 'knife', title: 'Убить 3 противников ножом', goal: 3, xp: 500 },
+];
+export interface QuestLog { day: string; progress: Partial<Record<QuestId, number>>; claimed: QuestId[] }
+
+// ---------- наборы ----------
+export interface Bundle {
+  id: string;
+  name: string;
+  price: number;
+  currency: Currency;
+  colors: [string, string];
+  /** [id кейса, количество] */
+  cases: [string, number][];
+  /** по одному случайному скину каждой редкости */
+  skins: Rarity[];
+  fragments?: Partial<Record<Rarity, number>>;
+  silver?: number;
+}
+export const BUNDLES: Bundle[] = [
+  { id: 'gold-shine', name: 'Набор «Зимний блеск»', price: 1500, currency: 'gold', colors: ['#1e3a8a', '#7dd3fc'],
+    cases: [['aurora-ct', 2], ['aurora-t', 2], ['grip', 1], ['winter-c', 1]], skins: ['Arcane'], silver: 1500 },
+  { id: 'gold-legend', name: 'Набор «Легенда»', price: 3500, currency: 'gold', colors: ['#78350f', '#fde047'],
+    cases: [['aurora-ct', 3], ['aurora-t', 3], ['blades', 2], ['grip', 2], ['winter-c', 2], ['kitsune-c', 1]],
+    skins: ['Nameless'], silver: 3000 },
+  { id: 'silver-s', name: 'Серебряный рюкзак', price: 5000, currency: 'silver', colors: ['#334155', '#cbd5e1'],
+    cases: [['caravan', 2], ['oasis', 2], ['storm', 2]], skins: ['Epic'], fragments: { Rare: 15 } },
+  { id: 'silver-m', name: 'Серебряный арсенал', price: 15000, currency: 'silver', colors: ['#155e75', '#a5f3fc'],
+    cases: [['osiris', 2], ['revenge', 2], ['fable-b', 2], ['sharp-b', 2], ['winter-c', 1]],
+    skins: ['Legendary'], fragments: { Epic: 10 } },
+  { id: 'silver-l', name: 'Серебряный сейф', price: 30000, currency: 'silver', colors: ['#4c1d95', '#e9d5ff'],
+    cases: [['paranoia-b', 3], ['reforged-b', 3], ['syndicate-b', 4]],
+    skins: ['Arcane', 'Epic'], fragments: { Legendary: 10 } },
+];
+/** скин из набора привязан к аккаунту: иначе набор окупался бы продажей */
+export type OwnedItem = Item & { bound?: boolean };
+export const isBound = (item: Item): boolean => (item as OwnedItem).bound === true;
+
+/** сохранение с полями пасса: types.ts не меняем */
+export type PassSave = SaveData & { goldPass: boolean; goldClaimed: number[]; quests: QuestLog };
 
 // ---------- сохранение ----------
 const defaultSettings = (): Settings => ({
@@ -891,11 +1000,14 @@ const defaultSettings = (): Settings => ({
   layout: {},
 });
 
+const today = (): string => new Date().toDateString();
+const emptyQuests = (): QuestLog => ({ day: today(), progress: {}, claimed: [] });
+
 const noFragments = (): Record<Rarity, number> =>
   ({ Common: 0, Uncommon: 0, Rare: 0, Epic: 0, Legendary: 0, Arcane: 0, Nameless: 0 });
 
 /** стартовый нож есть у всех; если в руке нет скина ножа, надет он */
-function ensureStarter(data: SaveData): SaveData {
+function ensureStarter<T extends SaveData>(data: T): T {
   if (!data.items.some((i) => i.uid === STARTER_UID)) {
     data.items.unshift({ uid: STARTER_UID, skinId: STARTER_KNIFE.id, stickers: [] });
   }
@@ -906,7 +1018,7 @@ function ensureStarter(data: SaveData): SaveData {
   return data;
 }
 
-const fresh = (): SaveData => ensureStarter({
+const fresh = (): PassSave => ensureStarter<PassSave>({
   version: 1, gold: 0, silver: 0, items: [], equipped: {}, knife: 'karambit', gloves: '',
   equippedGrenades: {}, market: { epoch: currentEpoch(), lots: {} },
   side: 'CT', agents: {},
@@ -914,10 +1026,21 @@ const fresh = (): SaveData => ensureStarter({
   xp: 0, passClaimed: [], cases: {}, lastDaily: '', settings: defaultSettings(),
   promoUsed: [], levelClaimed: [], charms: {}, fragments: noFragments(), pendingFragments: {},
   stats: emptyStats(),
+  goldPass: false, goldClaimed: [], quests: emptyQuests(),
 });
 
 const num = (v: unknown): number =>
   typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0;
+
+function cleanQuests(q: Partial<QuestLog> | undefined): QuestLog {
+  if (!q || q.day !== today()) return emptyQuests();
+  const log = emptyQuests();
+  for (const { id } of QUESTS) {
+    log.progress[id] = num(q.progress?.[id]);
+    if (q.claimed?.includes(id)) log.claimed.push(id);
+  }
+  return log;
+}
 
 const clamp = (v: unknown, min: number, max: number, fallback: number): number =>
   typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback;
@@ -1013,9 +1136,9 @@ function cleanSettings(s: Partial<Settings> | undefined): Settings {
 }
 
 /** старые поля сохранения, которые переносим в новые */
-type OldSave = Partial<SaveData> & { agent?: string; freeCases?: Record<string, number> };
+type OldSave = Partial<PassSave> & { agent?: string; freeCases?: Record<string, number> };
 
-function load(): SaveData {
+function load(): PassSave {
   try {
     const raw = localStorage.getItem(KEY);
     if (!raw) return fresh();
@@ -1044,7 +1167,7 @@ function load(): SaveData {
       if (pending) pendingFragments[r] = pending;
     }
 
-    return ensureStarter({
+    return ensureStarter<PassSave>({
       version: 1,
       gold: num(d.gold),
       silver: num(d.silver),
@@ -1070,6 +1193,9 @@ function load(): SaveData {
       fragments,
       pendingFragments,
       stats: cleanStats(d.stats),
+      goldPass: d.goldPass === true,
+      goldClaimed: numbers(d.goldClaimed),
+      quests: cleanQuests(d.quests),
     });
   } catch {
     return fresh();
@@ -1088,10 +1214,8 @@ const newItem = (skinId: string, dropped = false): Item => {
   return item;
 };
 
-const today = (): string => new Date().toDateString();
-
 export class Economy {
-  data: SaveData = load();
+  data: PassSave = load();
   private listeners: Array<() => void> = [];
 
   constructor() {
@@ -1163,6 +1287,8 @@ export class Economy {
     stats.kills += num(kills);
     if (won) stats.wins++;
     else stats.losses++;
+    this.bumpQuest('matches');
+    if (won) this.bumpQuest('wins');
     this.data.xp += num(kills) * 50 + (won ? 200 : 100);
     this.data.pendingSilver += num(kills) * 20 + (won ? 300 : 100);
     this.data.pendingGold += won ? 10 : 0;
@@ -1271,18 +1397,94 @@ export class Economy {
     return { status: 'ok', reward };
   }
 
-  passStatus(level: number): PassStatus {
-    if (this.data.passClaimed.includes(level)) return 'claimed';
-    return this.levelInfo().level >= level ? 'ready' : 'locked';
+  // ---------- Battle Pass ----------
+  passLevel(): number {
+    return Math.min(PASS_LEVELS, this.levelInfo().level);
   }
 
-  claimPass(level: number): boolean {
-    const reward = PASS_REWARDS.find((r) => r.level === level);
-    if (!reward || this.passStatus(level) !== 'ready') return false;
-    this.data.passClaimed.push(level);
+  passStatus(level: number, track: PassTrack = 'free'): PassStatus {
+    const claimed = track === 'gold' ? this.data.goldClaimed : this.data.passClaimed;
+    if (claimed.includes(level)) return 'claimed';
+    if (track === 'gold' && !this.data.goldPass) return 'locked';
+    return this.passLevel() >= level ? 'ready' : 'locked';
+  }
+
+  claimPass(level: number, track: PassTrack = 'free'): boolean {
+    const reward = passRewards(track).find((r) => r.level === level);
+    if (!reward || this.passStatus(level, track) !== 'ready') return false;
+    (track === 'gold' ? this.data.goldClaimed : this.data.passClaimed).push(level);
     this.grant(reward);
     this.commit();
     return true;
+  }
+
+  /** всё доступное на обеих дорожках */
+  passReady(): [PassTrack, number][] {
+    return (['free', 'gold'] as PassTrack[]).flatMap((track) => passRewards(track)
+      .filter((r) => this.passStatus(r.level, track) === 'ready')
+      .map((r): [PassTrack, number] => [track, r.level]));
+  }
+
+  claimAllPass(): void {
+    for (const [track, level] of this.passReady()) this.claimPass(level, track);
+  }
+
+  buyGoldPass(): boolean {
+    if (this.data.goldPass || !this.spend(GOLD_PASS_PRICE, 'gold')) return false;
+    this.data.goldPass = true;
+    this.commit();
+    return true;
+  }
+
+  // ---------- задания ----------
+  /** в новый день задания обнуляются */
+  quests(): QuestLog {
+    if (this.data.quests.day !== today()) this.data.quests = emptyQuests();
+    return this.data.quests;
+  }
+
+  private bumpQuest(id: QuestId): void {
+    const log = this.quests();
+    log.progress[id] = (log.progress[id] ?? 0) + 1;
+  }
+
+  /** убийство игрока в матче; без onChange, чтобы не перерисовывать лобби в бою */
+  questKill(weapon: WeaponId, headshot: boolean): void {
+    this.bumpQuest('kills');
+    if (headshot) this.bumpQuest('headshots');
+    if (WEAPONS[weapon].melee) this.bumpQuest('knife');
+    this.save();
+  }
+
+  claimQuest(id: QuestId): boolean {
+    const quest = QUESTS.find((q) => q.id === id);
+    const log = this.quests();
+    if (!quest || log.claimed.includes(id) || (log.progress[id] ?? 0) < quest.goal) return false;
+    log.claimed.push(id);
+    this.data.xp += quest.xp;
+    this.commit();
+    return true;
+  }
+
+  // ---------- наборы ----------
+  canBuyBundle(id: string): boolean {
+    const b = BUNDLES.find((x) => x.id === id);
+    return !!b && this.data[b.currency] >= b.price;
+  }
+
+  /** возвращает полученные скины; null, если не хватает денег */
+  buyBundle(id: string): Item[] | null {
+    const b = BUNDLES.find((x) => x.id === id);
+    if (!b || !this.spend(b.price, b.currency)) return null;
+    for (const [caseId, n] of b.cases) this.data.cases[caseId] = this.ownedCount(caseId) + n;
+    this.grant({ silver: b.silver, fragments: b.fragments });
+    const got = b.skins.map((rarity): OwnedItem => {
+      const pool = CATALOG.filter((s) => s.rarity === rarity);
+      return { ...newItem(pool[Math.floor(Math.random() * pool.length)].id), bound: true };
+    });
+    this.data.items.push(...got);
+    this.commit();
+    return got;
   }
 
   // ---------- кейсы ----------
@@ -1298,7 +1500,7 @@ export class Economy {
 
   canBuyCase(caseId: string): boolean {
     const def = CASES.find((c) => c.id === caseId);
-    return !!def && this.data[def.currency] >= def.price;
+    return !!def && !PASS_ONLY_CASES.has(caseId) && this.data[def.currency] >= def.price;
   }
 
   canOpen(caseId: string): boolean {
@@ -1308,7 +1510,7 @@ export class Economy {
   /** купить кейс или стикер-пак в инвентарь */
   buyCase(caseId: string): boolean {
     const def = CASES.find((c) => c.id === caseId);
-    if (!def || !this.spend(def.price, def.currency)) return false;
+    if (!def || PASS_ONLY_CASES.has(caseId) || !this.spend(def.price, def.currency)) return false;
     this.data.cases[def.id] = this.ownedCount(def.id) + 1;
     this.commit();
     return true;
@@ -1389,6 +1591,8 @@ export class Economy {
 
   /** Наклеенные стикеры уходят вместе с оружием */
   sell(uid: string): boolean {
+    const owned = this.find(uid);
+    if (!owned || isBound(owned)) return false;
     const item = this.removeItem(uid);
     if (!item) return false;
     this.data.gold += this.sellValue(item.skinId, item.stattrak);
@@ -1444,7 +1648,7 @@ export class Economy {
   dismantle(uid: string): boolean {
     const found = this.find(uid);
     const skin = found && getSkin(found.skinId);
-    if (!skin || skin.starter || skin.kind === 'sticker') return false;
+    if (!found || !skin || skin.starter || skin.kind === 'sticker' || isBound(found)) return false;
     this.removeItem(uid);
     this.data.fragments[skin.rarity] += DISMANTLE_YIELD;
     this.commit();
