@@ -1,8 +1,8 @@
 import {
-  CASES, CATALOG, MAX_STICKERS, PASS_REWARDS, SKINS, canStatTrak, caseContents, customPromos, formatPattern, getSkin, itemTitle, levelReward, marketRefreshIn, odds,
+  BUNDLES, CASES, CATALOG, GOLD_PASS_PRICE, MAX_STICKERS, PASS_LEVELS, PASS_NAME, PASS_ONLY_CASES, QUESTS, SKINS, isBound, passRewards, canStatTrak, caseContents, customPromos, formatPattern, getSkin, itemTitle, levelReward, marketRefreshIn, odds,
   patternTransform, priceDeltaOf, priceOf, rewardLabel, skinTitle, stockOf,
 } from './economy';
-import type { Economy } from './economy';
+import type { Bundle, Economy, PassItem, PassTrack, QuestId } from './economy';
 import { redeemCode } from './dev';
 import {
   BUY_COLUMNS, BUY_GRENADES, CHARMS, CRAFT_COST, CROSSHAIR_COLORS, DISMANTLE_YIELD, FRAGMENT_PRICES, GRENADES, HUD_BUTTONS, KILL_FLAG_LABELS, KIND_LABELS,
@@ -10,7 +10,7 @@ import {
 } from './types';
 import type {
   ButtonLayout, CaseDef, CaseResult, CharmId, CharmShape, Crosshair, CrosshairColor, GameMode, GrenadeId,
-  HudButtonId, HudLayout, Item, KillEvent, KillFlag, ModeDef, PassReward, PatternStyle, Quality, Rarity, Side, Skin, WeaponId,
+  HudButtonId, HudLayout, Item, KillEvent, KillFlag, ModeDef, PatternStyle, Quality, Rarity, Side, Skin, WeaponId,
   Slot,
 } from './types';
 
@@ -117,36 +117,86 @@ const svg = (body: string, cls = 'wicon', viewBox = '0 0 100 40', w = 96, h = 38
 
 let patternSeq = 0;
 
+/** базовые цвета камуфляжных скинов: у них вместо плетения карбона пятна */
+const CAMO = new Set(['#4d5d3a', '#3f4a2f', '#c2a06b', '#14532d', '#365314', '#57534e', '#5b3a1e', '#b8a98a', '#d9b57c',
+  '#8a9a5b', '#a9714b', '#44403c', '#cbd5e1', '#e2e8f0']);
+
+/** многослойная плитка 64×64 под каждый стиль; без точек и плоских заливок */
+function skinArt(id: string, a: string, b: string, glow: string, style: PatternStyle): string {
+  const path = (d: string, stroke: string, width: number, opacity = 1) =>
+    `<path d="${d}" fill="none" stroke="${stroke}" stroke-width="${width}" stroke-opacity="${opacity}" stroke-linejoin="round"/>`;
+  const blob = (d: string, fill: string, opacity = 1) => `<path d="${d}" fill="${fill}" opacity="${opacity}"/>`;
+  const base = (stops: string[]) =>
+    `<linearGradient id="${id}b" x1="0" y1="0" x2="1" y2="1">` +
+    stops.map((c, i) => `<stop offset="${i / (stops.length - 1)}" stop-color="${c}"/>`).join('') +
+    `</linearGradient><rect width="64" height="64" fill="url(#${id}b)"/>`;
+
+  if (style === 'gradient') {
+    return base([a, b, glow, b, a]) +
+      blob('M0 22C14 8 26 34 42 20S60 14 64 22V34C50 24 44 44 28 38S10 30 0 36Z', b, 0.75) +
+      blob('M0 44C16 32 24 58 40 48S56 38 64 44V52C52 48 44 62 30 58S10 48 0 54Z', a, 0.7) +
+      path('M0 22C14 8 26 34 42 20S60 14 64 22M0 44C16 32 24 58 40 48S56 38 64 44', glow, 1.1, 0.9) +
+      path('M-4 20L20 -4M10 68L68 10M36 68L68 36', '#fff', 2.4, 0.28);
+  }
+  if (style === 'gold') {
+    const swirl = 'M4 32C4 14 28 10 30 24S14 38 16 28M34 32C34 50 58 54 60 40S44 26 46 36M30 24C36 8 54 4 62 14M34 40C28 56 10 60 2 50';
+    return base([a, glow, b, a, glow, b]) +
+      path(Array.from({ length: 21 }, (_, i) => `M0 ${i * 3 + 1}H64`).join(''), '#fff', 0.35, 0.22) +
+      path(swirl, '#3b2503', 3.2, 0.65) + path(swirl, glow, 1.3) + path(swirl, '#fff', 0.4, 0.8) +
+      blob('M32 2l4 8-4 8-4-8ZM32 46l4 8-4 8-4-8Z', b, 0.95) + path('M32 2l4 8-4 8-4-8ZM32 46l4 8-4 8-4-8Z', '#fff', 0.5, 0.8);
+  }
+  if (style === 'neon') {
+    const trace = 'M0 14H14L22 22H38L44 16H64M0 46H10L18 38H30L40 48H64M28 0V10L36 18M52 64V54L44 46M8 64L20 52H34';
+    const hex = 'M46 26l8 4.5v9L46 44l-8-4.5v-9ZM10 20l6 3.5v7L10 34l-6-3.5v-7Z';
+    return base([a, '#0a0714', a]) +
+      blob('M0 64L26 0H38L12 64ZM40 64L64 6V30L50 64Z', b, 0.35) +
+      path(trace, b, 5, 0.3) + path(trace, b, 1.8) + path(trace, '#fff', 0.5, 0.85) +
+      path(hex, glow, 3.5, 0.3) + path(hex, glow, 1.1) + path('M0 58H24M40 6H64', glow, 2.4, 0.9);
+  }
+  if (style === 'dragon') {
+    const scales = Array.from({ length: 10 }, (_, row) => Array.from({ length: 9 }, (_, col) =>
+      `M${col * 8 - 4 + (row % 2) * 4} ${row * 7}q4 8 8 0`).join('')).join('');
+    const spine = 'M-4 44C8 20 22 18 32 32S54 46 68 20';
+    return base([a, b, a]) + path(scales, '#000', 1.6, 0.5) + path(scales, glow, 0.5, 0.5) +
+      blob('M0 64C4 48 12 52 12 40C20 50 18 54 24 56C24 44 34 42 34 32C40 46 36 52 44 54C46 46 54 46 56 38C58 52 66 50 64 64Z', b, 0.7) +
+      path(spine, '#0a0508', 10, 0.85) + path(spine, b, 7) + path(spine, glow, 2) +
+      path('M10 24l2-9 5 7M24 22l5-8 2 10M40 40l1 10 6-6M52 38l6 8 1-11', glow, 1.8) +
+      blob('M52 26l14-14-3 12 9-2-12 12Z', glow) + blob('M57 22l5-3-2 5Z', '#1a0505');
+  }
+  if (CAMO.has(a)) {
+    return base([a, a]) +
+      blob('M2 8C14-2 22 10 32 6S46 14 38 20S26 16 18 24S-4 18 2 8ZM34 40C44 30 62 34 60 46S46 48 40 58S24 50 34 40Z', b) +
+      blob('M40 4C52 0 66 8 60 18S46 14 44 24S34 12 40 4ZM2 36C12 28 20 40 30 38S30 56 18 54S-4 46 2 36Z', '#15150f', 0.75) +
+      blob('M22 28C30 22 44 26 46 32S36 34 34 40S18 36 22 28ZM6 58C14 52 24 58 22 64H4ZM50 52C58 48 66 56 60 64H50Z', glow, 0.6) +
+      path('M0 0L64 64M-16 16L48 80M16-16L80 48', '#000', 0.6, 0.25);
+  }
+  // карбон: плетение из волокон и гоночные полосы
+  let weave = '';
+  for (let y = 0; y < 16; y++) {
+    for (let x = 0; x < 16; x++) {
+      weave += (x + y) % 2 ? `M${x * 4} ${y * 4 + 1}h4v2h-4Z` : `M${x * 4 + 1} ${y * 4}h2v4h-2Z`;
+    }
+  }
+  return base([a, b, a]) + blob(weave, '#05050a', 0.42) +
+    blob('M14 64L46 0H58L26 64Z', b, 0.9) + blob('M29 64L61 0H64V6L35 64Z', glow, 0.95) +
+    path('M12 64L44 0M27 64L59 0', '#000', 1.2, 0.6) + path('M15 64L47 0', '#fff', 0.5, 0.6);
+}
+
 /** заливка по стилю скина; pattern смещает и поворачивает узор */
 function skinFill(
   [a, b]: [string, string], style?: PatternStyle, glow = b, pattern?: number,
 ): { defs: string; fill: string } {
   const t = pattern === undefined ? null : patternTransform(pattern);
   const look = style ?? (t ? 'carbon' : 'solid');
-  if (look === 'solid' && !t) return { defs: '', fill: a };
+  // без стиля (килл-фид, иконки закупки) — ровный цвет
+  if (look === 'solid') return { defs: '', fill: a };
   const id = `pat${++patternSeq}`;
-  const turn = t ? ((t.rotation * 180) / Math.PI).toFixed(1) : '0';
-  if (look === 'gradient' || look === 'gold') {
-    const stops = look === 'gold' ? [a, glow, b, a, glow] : [a, b, glow];
-    const shift = t ? ` translate(${(t.offsetX - 0.5).toFixed(3)} ${(t.offsetY - 0.5).toFixed(3)})` : '';
-    return {
-      defs: `<defs><linearGradient id="${id}" gradientTransform="rotate(${turn} .5 .5)${shift}">` +
-        stops.map((c, i) => `<stop offset="${i / (stops.length - 1)}" stop-color="${c}"/>`).join('') +
-        `</linearGradient></defs>`,
-      fill: `url(#${id})`,
-    };
-  }
-  const art: Record<'solid' | 'neon' | 'dragon' | 'carbon', string> = {
-    solid: `<circle cx="8" cy="8" r="5" fill="${b}"/>`,
-    neon: `<path d="M-2 12L6 4L10 12L18 4" fill="none" stroke="${b}" stroke-width="2.5"/><path d="M0 15H16" stroke="${glow}" stroke-width="1.2"/>`,
-    dragon: `<path d="M0 8Q4 0 8 8Q12 0 16 8M-4 16Q0 8 4 16Q8 8 12 16Q16 8 20 16" fill="none" stroke="${b}" stroke-width="2"/>` +
-      `<circle cx="8" cy="5" r="1.6" fill="${glow}"/>`,
-    carbon: `<path d="M0 0H8V8H0ZM8 8H16V16H8Z" fill="${b}" opacity=".7"/><path d="M0 12H6" stroke="${glow}"/>`,
-  };
-  const move = t ? `translate(${(t.offsetX * 16).toFixed(2)} ${(t.offsetY * 16).toFixed(2)}) ` : '';
+  const move = t
+    ? `translate(${(t.offsetX * 64).toFixed(2)} ${(t.offsetY * 64).toFixed(2)}) rotate(${((t.rotation * 180) / Math.PI).toFixed(1)}) scale(.55)`
+    : 'scale(.55)';
   return {
-    defs: `<defs><pattern id="${id}" width="16" height="16" patternUnits="userSpaceOnUse" ` +
-      `patternTransform="${move}rotate(${turn})"><rect width="16" height="16" fill="${a}"/>${art[look]}</pattern></defs>`,
+    defs: `<defs><pattern id="${id}" width="64" height="64" patternUnits="userSpaceOnUse" patternTransform="${move}">` +
+      `${skinArt(id, a, b, glow, look)}</pattern></defs>`,
     fill: `url(#${id})`,
   };
 }
@@ -238,9 +288,9 @@ export function weaponIcon(
   return svg(
     defs +
     `<defs><clipPath id="${clip}"><path d="${body}"/></clipPath>` +
-    linear(shade, [[0, '#fff', 0.55], [0.3, '#fff', 0.1], [0.6, '#000', 0.05], [1, '#000', 0.6]]) +
+    linear(shade, [[0, '#fff', 0.28], [0.3, '#fff', 0.03], [0.6, '#000', 0.08], [1, '#000', 0.55]]) +
     linear(metal, [[0, '#6b6785'], [0.35, '#2d2b3d'], [1, '#0b0a12']]) +
-    linear(shine, [[0, '#fff', 0], [0.42, '#fff', 0], [0.5, '#fff', 0.75], [0.58, '#fff', 0], [1, '#fff', 0]], 1, 0.6) +
+    linear(shine, [[0, '#fff', 0], [0.42, '#fff', 0], [0.5, '#fff', 0.35], [0.58, '#fff', 0], [1, '#fff', 0]], 1, 0.6) +
     radial(shadow, [[0, '#000', 0.55], [1, '#000', 0]]) + `</defs>` +
     // тень на «полу»
     `<ellipse cx="50" cy="37" rx="42" ry="3" fill="url(#${shadow})"/>` +
@@ -248,7 +298,8 @@ export function weaponIcon(
     `<g transform="matrix(.96 -.028 .045 .95 1.1 2.2)">` +
     [5, 4, 3, 2, 1].map((i) => `<g transform="translate(${i * 0.36} ${i * 0.48})"><path d="${dark}" fill="#0a0912"/>` +
       `<path d="${body}" fill="${fill}"/><path d="${body}" fill="#000" opacity="${0.4 + i * 0.09}"/></g>`).join('') +
-    (glow ? `<path d="${body}" fill="none" stroke="${glow}" stroke-width="2.4" stroke-opacity=".4"/>` : '') +
+    (glow ? `<path d="${body}" fill="none" stroke="${glow}" stroke-width="3" stroke-opacity=".35" stroke-linejoin="round"/>` : '') +
+    `<path d="${body}" fill="none" stroke="#05040a" stroke-width="1.7" stroke-linejoin="round"/>` +
     `<path d="${dark}" fill="url(#${metal})" stroke="#a59dc4" stroke-width=".45" fill-rule="evenodd"/>` +
     `<path d="${body}" fill="${fill}"/>` +
     `<path d="${body}" fill="url(#${shade})"/>` +
@@ -379,7 +430,10 @@ export function stickerIcon(skin: Skin, size = 56): string {
     `<defs>${radial(back, [[0, b], [0.45, a], [1, '#0b0a12']])}` +
     `${linear(gloss, [[0, '#fff', 0.55], [0.45, '#fff', 0.08], [0.5, '#fff', 0]])}</defs>` +
     // вырубная наклейка с белой кромкой
+    `<circle cx="24" cy="25.4" r="23" fill="#000" opacity=".45"/>` +
     `<circle cx="24" cy="24" r="23" fill="url(#${back})" stroke="#fff" stroke-width="2"/>` +
+    `<circle cx="24" cy="24" r="20.5" fill="none" stroke="#000" stroke-opacity=".35" stroke-width="1"/>` +
+    `<g transform="translate(4.5 5.2) scale(.85)" opacity=".4" style="filter:brightness(0)">${drawing}</g>` +
     `<g transform="translate(3.600 3.600) scale(.85)">${drawing}</g>` +
     `<path d="M4 20Q8 3 24 3t20 17Q24 12 4 20Z" fill="url(#${gloss})"/>`,
     size, size);
@@ -397,8 +451,32 @@ const CHARM_PATHS: Record<CharmShape, string> = {
 
 export function charmIcon(id: CharmId, size = 28): string {
   const c = CHARMS[id];
-  return svg(`<path d="${CHARM_PATHS[c.shape]}" fill="${c.colors[0]}" stroke="${c.colors[1]}" stroke-width="1.5"/>`,
-    'charm-icon', '0 0 24 24', size, size);
+  const [body, shade] = [uid('kb'), uid('ks')];
+  const d = CHARM_PATHS[c.shape];
+  return svg(
+    `<defs>${radial(body, [[0, '#fff'], [0.28, c.colors[0]], [1, c.colors[1]]])}` +
+    `${linear(shade, [[0, '#fff', 0.5], [0.5, '#fff', 0], [1, '#000', 0.55]], 0.6, 1)}</defs>` +
+    // кольцо и тень, затем объёмный корпус
+    `<circle cx="12" cy="1.8" r="2.4" fill="none" stroke="#e2e8f0" stroke-width="1.1"/>` +
+    `<path d="${d}" transform="translate(.9 1.2)" fill="#000" opacity=".5"/>` +
+    `<path d="${d}" fill="url(#${body})" stroke="#0b0a12" stroke-width="1" stroke-linejoin="round"/>` +
+    `<path d="${d}" fill="url(#${shade})" stroke="#fff" stroke-opacity=".55" stroke-width=".4"/>` +
+    `<path d="M8 8.5q1.5-2.5 4-2.5" fill="none" stroke="#fff" stroke-width="1" stroke-linecap="round"/>`,
+    'charm-icon', '0 -1 24 25', size, size);
+}
+
+/** объёмная монета: C — серебро, G — золото */
+function coinIcon(letter: 'C' | 'G'): string {
+  const [light, dark] = letter === 'G' ? ['#fff3b0', '#b7791f'] : ['#ffffff', '#7b879c'];
+  const id = uid('coin');
+  const coin = (x: number, y: number) =>
+    `<ellipse cx="${x}" cy="${y + 3}" rx="19" ry="19" fill="${dark}" stroke="#1a1206" stroke-width="1"/>` +
+    `<circle cx="${x}" cy="${y}" r="19" fill="url(#${id})" stroke="#1a1206" stroke-width="1"/>` +
+    `<circle cx="${x}" cy="${y}" r="14.5" fill="none" stroke="${dark}" stroke-width="1.6" stroke-dasharray="2.5 1.2"/>`;
+  return art('coin-icon',
+    `<defs>${radial(id, [[0, '#fff'], [0.4, light], [1, dark]])}</defs>` + coin(38, 20) + coin(26, 27) +
+    `<text x="26" y="35" text-anchor="middle" font-size="22" font-weight="900" fill="${dark}" stroke="#fff" stroke-width=".6">${letter}</text>`,
+    64, 52, '0 0 64 52');
 }
 
 function itemArt(s: Skin, pattern?: number): string {
@@ -410,10 +488,23 @@ function itemArt(s: Skin, pattern?: number): string {
   if (s.fragment) return fragmentIcon(s.rarity);
   if (s.kind === 'gloves') {
     const { defs, fill } = skinFill(s.colors, s.style, s.glow, pattern);
-    return svg(`${defs}<path d="M30 38V20L24 12l4-3 8 7V5h5v11h2V3h5v13h2V5h5v12h2V9h5v19l-6 10Z" fill="${fill}" stroke="${b}"/><path d="M34 24h22M34 29h20" stroke="${s.glow ?? b}" stroke-width="2"/>`);
+    const shade = uid('gv');
+    const d = 'M30 38V20L24 12l4-3 8 7V5h5v11h2V3h5v13h2V5h5v12h2V9h5v19l-6 10Z';
+    return svg(`${defs}<defs>${linear(shade, [[0, '#000', 0.55], [0.35, '#fff', 0.35], [0.6, '#fff', 0], [1, '#000', 0.65]], 1, 0.3)}</defs>` +
+      `<path d="${d}" transform="translate(2 1.5)" fill="#000" opacity=".5"/>` +
+      `<path d="${d}" fill="${fill}" stroke="#05040a" stroke-width="1.6" stroke-linejoin="round"/>` +
+      `<path d="${d}" fill="url(#${shade})" stroke="${s.glow ?? b}" stroke-width=".6"/>` +
+      `<path d="M41 17v9M48 17v9M55 18v8" stroke="#000" stroke-opacity=".55" stroke-width="1"/>` +
+      `<path d="M34 24q10-4 27 0l-2 5q-12-3-23 0Z" fill="${b}" stroke="#05040a" stroke-width=".8"/>` +
+      `<path d="M32 33h31l-2 4H33Z" fill="#12101c" stroke="${s.glow ?? b}" stroke-width=".7"/>`);
   }
   if (s.kind === 'agent') {
-    return svg(`<circle cx="50" cy="13" r="10" fill="${a}"/><path d="M28 40q2-18 22-18t22 18Z" fill="${a}"/><path d="M40 28h20v12H40Z" fill="${b}"/><path d="M43 11h14v5H43Z" fill="${b}"/>`);
+    const shade = uid('ag');
+    return svg(`<defs>${radial(shade, [[0, '#fff', 0.45], [0.5, '#fff', 0], [1, '#000', 0.6]])}</defs>` +
+      [`fill="${a}" stroke="#05040a" stroke-width="1.4"`, `fill="url(#${shade})"`].map((paint) =>
+        `<circle cx="50" cy="13" r="10" ${paint}/><path d="M28 40q2-18 22-18t22 18Z" ${paint}/>`).join('') +
+      `<path d="M40 28h20v12H40Z" fill="${b}" stroke="#05040a"/><path d="M44 31h12M44 35h12" stroke="#fff" stroke-opacity=".35"/>` +
+      `<rect x="43" y="11" width="14" height="5" rx="2" fill="${b}" stroke="#05040a"/><path d="M45 12.5h6" stroke="#fff" stroke-opacity=".8"/>`);
   }
   return stickerIcon(s);
 }
@@ -546,8 +637,90 @@ const card = (s: Skin, extra: string, item?: Item): string =>
   (item?.stattrak && canStatTrak(s) ? `<small style="color:#ff8a1f">StatTrak: ${item.kills ?? 0}</small>` : '') +
   `${itemArt(s, item?.pattern)}${extra}</div>`;
 
-const passText = (r: PassReward): string =>
-  r.caseId ? `${CASES.find((c) => c.id === r.caseId)!.name} (в инвентарь)` : r.gold ? `${r.gold} Gold` : `${r.silver} Silver`;
+/** рисунок награды пасса */
+function rewardArt(r: PassItem): string {
+  const skin = r.skinId ? getSkin(r.skinId) : undefined;
+  if (skin) return itemArt(skin);
+  if (r.caseId) return caseIcon(CASES.find((c) => c.id === r.caseId)!);
+  if (r.charmId) return charmIcon(r.charmId, 52);
+  if (r.fragments) return fragmentIcon(Object.keys(r.fragments)[0] as Rarity);
+  return coinIcon(r.gold ? 'G' : 'C');
+}
+
+function rewardInfo(r: PassItem): { title: string; note: string; color: string } {
+  const skin = r.skinId ? getSkin(r.skinId) : undefined;
+  if (skin) {
+    return { title: skinTitle(skin), color: RARITY_COLORS[skin.rarity],
+      note: `${skin.rarity} · ${skin.style ? PATTERN_STYLE_LABELS[skin.style] : KIND_LABELS[skin.kind]}. Попадёт в инвентарь.` };
+  }
+  if (r.caseId) {
+    const def = CASES.find((c) => c.id === r.caseId)!;
+    const final = PASS_ONLY_CASES.has(def.id);
+    return { title: def.name, color: final ? RARITY_COLORS.Nameless : def.colors[1],
+      note: final ? 'Главный приз сезона: гарантированный нож редкости Arcane или Nameless.' : 'Кейс попадёт в инвентарь, открыть можно в любой момент.' };
+  }
+  if (r.charmId) {
+    const c = CHARMS[r.charmId];
+    return { title: `Брелок «${c.name}»`, color: RARITY_COLORS[c.rarity], note: 'Вешается на оружие из инвентаря.' };
+  }
+  if (r.fragments) {
+    const rarity = Object.keys(r.fragments)[0] as Rarity;
+    return { title: rewardLabel(r), color: RARITY_COLORS[rarity], note: `${CRAFT_COST} фрагментов одной редкости — случайный скин этой редкости.` };
+  }
+  return { title: rewardLabel(r), color: r.gold ? '#ffd38a' : '#b9cdf0',
+    note: r.gold ? 'Gold — для кейсов, наборов и рынка.' : 'Silver — для боксов и серебряных наборов.' };
+}
+
+const LOCK = '<svg class="bp-lock" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 11V8a5 5 0 0 1 10 0v3" fill="none" stroke="#e2e8f0" stroke-width="2.6"/>' +
+  '<rect x="4" y="10" width="16" height="12" rx="2.5" fill="#fbbf24" stroke="#451a03"/><path d="M12 14v4" stroke="#451a03" stroke-width="2.4"/></svg>';
+
+const PASS_CSS = `
+#pass-modal { padding: calc(6px + var(--sat)) calc(8px + var(--sar)) calc(6px + var(--sab)) calc(8px + var(--sal)); }
+.bp { width: min(1100px, 100%); height: min(620px, 100%); min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 10px;
+  background: radial-gradient(circle at 80% 0, #2c5d9e, transparent 55%), linear-gradient(#14264f, #0b0d24); border: 1px solid #7dd3fc55; }
+.bp-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.bp-head button { font-size: 12px; padding: 6px 8px; white-space: nowrap; }
+.bp-head h2 { font-size: 17px; letter-spacing: 1px; color: #e0f2fe; text-shadow: 0 0 12px #38bdf8; }
+.bp-tabs { display: flex; gap: 2px; } .bp-tabs button { background: none; border-bottom: 3px solid transparent; color: var(--muted); }
+.bp-tabs button.active { color: #fff; border-color: #7dd3fc; }
+.bp-xp { flex: 1 1 110px; font-size: 10px; } .bp-xp i { display: block; height: 8px; background: #ffffff22; }
+.bp-xp i b { display: block; height: 100%; background: linear-gradient(90deg, #38bdf8, #e0f2fe); }
+.bp-head .bp-buy { background: linear-gradient(#fde047, #d97706); color: #2a1500; }
+.bp-head .bp-buy.owned { background: #ffffff1c; color: #fde047; }
+.bp-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) min(290px, 32%); gap: 8px; }
+.bp-tracks { min-width: 0; min-height: 0; overflow: auto; touch-action: pan-x pan-y; overscroll-behavior: contain;
+  display: grid; grid-auto-flow: column; grid-auto-columns: 98px; grid-template-rows: 22px repeat(2, minmax(88px, 140px)); gap: 5px; align-content: center; }
+.bp-names { grid-row: 1 / 4; position: sticky; left: 0; z-index: 2; display: grid; grid-template-rows: subgrid; width: 34px; }
+.bp-names span { writing-mode: vertical-rl; transform: rotate(180deg); display: grid; place-content: center; font-weight: 900; font-size: 11px; letter-spacing: 1px; color: #0b0d24; }
+.bp-names .free { grid-row: 2; background: linear-gradient(#f1f5f9, #94a3b8); } .bp-names .gold { grid-row: 3; background: linear-gradient(#fde047, #d97706); }
+.bp-num { text-align: center; font-weight: 900; font-size: 12px; background: #ffffff14; line-height: 22px; }
+.bp-num.done { background: #38bdf8; color: #08111f; }
+.bp-cell { position: relative; min-width: 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 2px; padding: 4px; background: linear-gradient(160deg, #3a4763, #161c30); border: 2px solid transparent; border-bottom: 4px solid var(--r); }
+.bp-cell.gold { background: linear-gradient(160deg, #6b4a12, #1f1406); }
+.bp-cell svg:not(.bp-lock) { width: 100%; max-width: 84px; height: auto; max-height: 62px; flex: 0 1 auto; min-height: 0; }
+.bp-cell small { font-size: 9px; line-height: 1.15; max-height: 21px; overflow: hidden; }
+.bp-cell.ready { border-color: #4ade80; box-shadow: inset 0 0 18px #4ade8088; }
+.bp-cell.claimed { opacity: .5; } .bp-cell.claimed::after { content: "✓"; position: absolute; top: 2px; right: 5px; color: #4ade80; font-weight: 900; font-size: 18px; }
+.bp-cell.sel { border-color: #fff; opacity: 1; }
+.bp-lock { position: absolute; top: 3px; right: 3px; width: 17px; height: 17px; }
+.bp-preview { min-height: 0; overflow-y: auto; touch-action: pan-y; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px; text-align: center;
+  background: radial-gradient(circle at 50% 30%, #3b4f86, #10142b 72%); border-top: 4px solid var(--r); }
+.bp-preview > * { flex: none; }
+.bp-preview .bp-art { width: 100%; } .bp-preview .bp-art svg { display: block; width: 100%; max-width: 250px; height: auto; max-height: 170px; margin: 0 auto; }
+.bp-preview b { color: var(--r); font-size: 16px; } .bp-preview p { font-size: 12px; color: var(--muted); }
+.bp-preview button { background: var(--green); width: 100%; }
+.bp-quests { flex: 1; min-height: 0; overflow-y: auto; touch-action: pan-y; display: grid; gap: 6px; align-content: start; }
+.bp-quest { display: grid; grid-template-columns: minmax(0, 1fr) 130px; gap: 8px; align-items: center; padding: 8px 10px; background: #ffffff10; border-left: 4px solid #7dd3fc; }
+.bp-quest i { display: block; height: 7px; background: #ffffff22; margin-top: 5px; } .bp-quest i b { display: block; height: 100%; background: #4ade80; }
+.bundle { position: relative; border-bottom-width: 6px; text-align: center; padding: 14px; background: radial-gradient(circle at 50% 20%, var(--r), #140c2c 75%); }
+.bundle > b { font-size: 16px; } .bundle .fan { display: flex; justify-content: center; align-items: center; } .bundle .fan svg { width: 33%; max-width: 110px; height: auto; max-height: 80px; }
+.bundle ul { list-style: none; font-size: 12px; line-height: 1.5; } .bundle button { font-size: 16px; background: var(--green); }
+#cases .bundles { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+@media (orientation: portrait), (max-width: 620px) {
+  .bp-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+}
+`;
 
 const currencyName = (c: CaseDef): string => (c.currency === 'gold' ? 'Gold' : 'Silver');
 
@@ -643,6 +816,10 @@ export class UI {
   private dismantleArmed = '';
   private pauseView: PauseView = 'main';
   private passModal = modal('pass-modal');
+  private passTab: 'progress' | 'quests' = 'progress';
+  private passPick: [PassTrack, number] = ['free', 1];
+  /** кнопка дорогой покупки, ждущая второго нажатия */
+  private buyArmed = '';
   private modeScreen = modal('mode-screen');
   private picker = modal('sticker-modal');
   private sideScreen = modal('side-screen');
@@ -670,7 +847,10 @@ export class UI {
     // золотой указатель рулетки
     const pointer = document.createElement('style');
     pointer.textContent = '.reel::after { background: #ffd257; width: 3px; box-shadow: 0 0 8px 2px #ffb020; z-index: 1; }';
+    pointer.textContent += PASS_CSS;
     document.head.appendChild(pointer);
+    const banner = document.querySelector('.pass b');
+    if (banner) banner.textContent = PASS_NAME;
     this.bindMatchMenu();
     this.bindScoreboard();
     this.bindBuyButton();
@@ -795,7 +975,7 @@ export class UI {
     $('lobby').addEventListener('click', (e) => {
       const target = e.target as HTMLElement;
       if (target.closest('.pass')) {
-        this.passModal.hidden = false;
+        this.openPass();
         return;
       }
       const level = target.closest<HTMLElement>('[data-level-claim]')?.dataset.levelClaim;
@@ -824,6 +1004,11 @@ export class UI {
       return;
     }
     this.dismantleArmed = '';
+    if (act === 'bundle') {
+      this.buyBundle(id);
+      return;
+    }
+    this.buyArmed = '';
     switch (act) {
       case 'open': this.openCase(id); break;
       case 'buy-case': this.eco.buyCase(id); break;
@@ -875,8 +1060,22 @@ export class UI {
     this.passModal.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button');
       if (!btn) return;
-      if (btn.dataset.level) this.eco.claimPass(Number(btn.dataset.level));
-      else this.passModal.hidden = true;
+      const { tab, cell, act, quest } = btn.dataset;
+      const armed = this.buyArmed;
+      this.buyArmed = '';
+      if (btn.hasAttribute('data-close')) this.passModal.hidden = true;
+      else if (tab) this.passTab = tab as 'progress' | 'quests';
+      else if (cell) {
+        const [track, level] = cell.split(':');
+        this.passPick = [track as PassTrack, Number(level)];
+      } else if (act === 'claim') this.eco.claimPass(this.passPick[1], this.passPick[0]);
+      else if (act === 'claim-all') this.eco.claimAllPass();
+      else if (act === 'gold-pass') {
+        // дорогая покупка: первое нажатие только взводит кнопку
+        if (armed === 'pass') this.eco.buyGoldPass();
+        else this.buyArmed = 'pass';
+      } else if (quest) this.eco.claimQuest(quest as QuestId);
+      this.renderPass();
     });
 
     this.picker.addEventListener('click', (e) => {
@@ -1048,6 +1247,7 @@ export class UI {
         ? `<button class="case-main" data-act="open" data-id="${def.id}">ОТКРЫТЬ</button>` +
           `<small>В инвентаре: ${owned}</small>` +
           `<button data-act="sell-case" data-id="${def.id}">Продать за ${this.eco.caseSellValue(def.id)} G</button>`
+        : PASS_ONLY_CASES.has(def.id) ? '<small>Выдаётся только на 45 уровне Gold Pass</small>'
         : `<button class="case-main" data-act="buy-case" data-id="${def.id}" ${this.eco.canBuyCase(def.id) ? '' : 'disabled'}>` +
           `КУПИТЬ за ${def.price} ${currencyName(def)}</button>`) +
       `</section><h3>Открыв этот набор, вы получите один из предметов` +
@@ -1171,18 +1371,115 @@ export class UI {
     this.picker.hidden = false;
   }
 
+  // ---------- Battle Pass ----------
+  private openPass(): void {
+    this.passTab = 'progress';
+    this.buyArmed = '';
+    const ready = this.eco.passReady()[0];
+    this.passPick = ready ?? ['free', this.eco.passLevel()];
+    this.passModal.replaceChildren();
+    this.passModal.hidden = false;
+    this.renderPass();
+    // ленту открываем на выбранном уровне
+    this.passModal.querySelector('.bp-cell.sel')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+  }
+
   private renderPass(): void {
+    if (this.passModal.hidden) return;
     const info = this.eco.levelInfo();
-    const scroll = this.passModal.querySelector('.box')?.scrollTop ?? 0;
-    const labels = { locked: 'Закрыто', ready: 'Забрать', claimed: 'Получено' };
-    const rows = PASS_REWARDS.map((r) => {
-      const status = this.eco.passStatus(r.level);
-      return `<div class="pass-row ${status}"><b>Ур. ${r.level}</b><span>${passText(r)}</span>` +
-        `<button data-level="${r.level}" ${status === 'ready' ? '' : 'disabled'}>${labels[status]}</button></div>`;
-    }).join('');
-    this.passModal.innerHTML =
-      `<div class="box"><h2>Free Pass</h2><p>Уровень ${info.level}: ${info.current} / ${info.need} XP</p>${rows}<button>Закрыть</button></div>`;
-    this.passModal.querySelector('.box')!.scrollTop = scroll;
+    const level = this.eco.passLevel();
+    const { goldPass, gold } = this.eco.data;
+    const old = this.passModal.querySelector('.bp-tracks');
+    const scroll: [number, number] = [old?.scrollLeft ?? 0, old?.scrollTop ?? 0];
+    const ready = this.eco.passReady().length;
+    const tab = (id: string, name: string) => `<button data-tab="${id}" class="${this.passTab === id ? 'active' : ''}">${name}</button>`;
+
+    const head =
+      `<header class="bp-head"><h2>${PASS_NAME}</h2><nav class="bp-tabs">${tab('progress', 'ПРОГРЕСС')}${tab('quests', 'ЗАДАНИЯ')}</nav>` +
+      `<div class="bp-xp">Ур. ${level}/${PASS_LEVELS} · ${info.current} / ${info.need} XP<i><b style="width:${(info.current / info.need) * 100}%"></b></i></div>` +
+      (ready > 1 ? `<button data-act="claim-all">Забрать всё (${ready})</button>` : '') +
+      (goldPass ? '<button class="bp-buy owned" disabled>GOLD PASS АКТИВЕН</button>'
+        : `<button class="bp-buy" data-act="gold-pass" ${gold < GOLD_PASS_PRICE ? 'disabled' : ''}>` +
+          `${this.buyArmed === 'pass' ? 'Точно купить?' : 'ПОЛУЧИТЬ GOLD PASS'} · ${GOLD_PASS_PRICE} G</button>`) +
+      `<button data-close aria-label="Закрыть">✕</button></header>`;
+
+    this.passModal.innerHTML = `<div class="bp">${head}${this.passTab === 'quests' ? this.questList() : this.passTracks()}</div>`;
+    const tracks = this.passModal.querySelector('.bp-tracks');
+    if (tracks) [tracks.scrollLeft, tracks.scrollTop] = scroll;
+  }
+
+  private passTracks(): string {
+    const level = this.eco.passLevel();
+    const cell = (track: PassTrack, r: PassItem) => {
+      const status = this.eco.passStatus(r.level, track);
+      const picked = this.passPick[0] === track && this.passPick[1] === r.level;
+      const info = rewardInfo(r);
+      return `<button class="bp-cell ${track} ${status} ${picked ? 'sel' : ''}" data-cell="${track}:${r.level}" style="--r:${info.color}">` +
+        `${rewardArt(r)}<small>${info.title}</small>${track === 'gold' && !this.eco.data.goldPass ? LOCK : ''}</button>`;
+    };
+    const free = passRewards('free');
+    const gold = passRewards('gold');
+    const columns = free.map((r, i) =>
+      `<div class="bp-num ${r.level <= level ? 'done' : ''}">${r.level}</div>${cell('free', r)}${cell('gold', gold[i])}`).join('');
+
+    const [track, pickedLevel] = this.passPick;
+    const reward = passRewards(track)[pickedLevel - 1];
+    const info = rewardInfo(reward);
+    const status = this.eco.passStatus(pickedLevel, track);
+    const action = status === 'claimed' ? '<p>✓ Получено</p>'
+      : status === 'ready' ? '<button data-act="claim">ЗАБРАТЬ</button>'
+      : `<p>${track === 'gold' && !this.eco.data.goldPass ? 'Нужен Gold Pass' : ''}` +
+        `${pickedLevel > level ? `${track === 'gold' && !this.eco.data.goldPass ? ' и ' : 'Откроется на '}уровень ${pickedLevel}` : ''}</p>`;
+
+    return `<div class="bp-body"><div class="bp-tracks">` +
+      `<div class="bp-names"><span class="free">FREE PASS</span><span class="gold">GOLD PASS</span></div>${columns}</div>` +
+      `<aside class="bp-preview" style="--r:${info.color}"><small>${track === 'gold' ? 'GOLD PASS' : 'FREE PASS'} · уровень ${pickedLevel}</small>` +
+      `<div class="bp-art">${rewardArt(reward)}</div><b>${info.title}</b><p>${info.note}</p>${action}</aside></div>`;
+  }
+
+  private questList(): string {
+    const log = this.eco.quests();
+    return `<div class="bp-quests"><small>Ежедневные задания обновляются в полночь. Награда — XP для уровней пасса.</small>` +
+      QUESTS.map((q) => {
+        const done = Math.min(q.goal, log.progress[q.id] ?? 0);
+        const claimed = log.claimed.includes(q.id);
+        return `<div class="bp-quest"><div><b>${q.title}</b> <small>${done} / ${q.goal} · +${q.xp} XP</small>` +
+          `<i><b style="width:${(done / q.goal) * 100}%"></b></i></div>` +
+          `<button data-quest="${q.id}" ${claimed || done < q.goal ? 'disabled' : ''}>${claimed ? 'Получено' : done < q.goal ? 'В процессе' : 'Забрать'}</button></div>`;
+      }).join('') + `</div>`;
+  }
+
+  // ---------- наборы ----------
+  private bundleCard(b: Bundle): string {
+    const currency = b.currency === 'gold' ? 'Gold' : 'Silver';
+    const caseOf = (id: string) => CASES.find((c) => c.id === id)!;
+    const lines = [
+      ...b.cases.map(([id, n]) => `${n}× ${caseOf(id).name}`),
+      ...b.skins.map((r) => `<span style="color:${RARITY_COLORS[r]}">Случайный ${r} скин (не продаётся)</span>`),
+      ...(b.fragments ? [rewardLabel({ fragments: b.fragments })] : []),
+      ...(b.silver ? [`+${b.silver} Silver`] : []),
+    ];
+    return `<div class="card bundle" style="--r:${b.colors[0]}"><b style="color:${b.colors[1]}">${b.name}</b>` +
+      `<div class="fan">${caseIcon(caseOf(b.cases[0][0]))}${fragmentIcon(b.skins[0])}${caseIcon(caseOf(b.cases[b.cases.length - 1][0]))}</div>` +
+      `<ul>${lines.map((l) => `<li>${l}</li>`).join('')}</ul>` +
+      `<button data-act="bundle" data-id="${b.id}" ${this.eco.canBuyBundle(b.id) ? '' : 'disabled'}>` +
+      `${this.buyArmed === b.id ? 'Точно купить?' : 'Купить'} · ${b.price} ${currency}</button></div>`;
+  }
+
+  private buyBundle(id: string): void {
+    if (this.spinning) return;
+    if (this.buyArmed !== id) {
+      this.buyArmed = id;
+      this.renderCases();
+      return;
+    }
+    this.buyArmed = '';
+    const got = this.eco.buyBundle(id);
+    if (!got) return;
+    this.revealModal.innerHTML =
+      `<div class="box wide"><h2>Набор получен</h2><p>Кейсы и фрагменты уже в инвентаре.</p><div class="grid" style="width:100%">` +
+      got.map((i) => card(getSkin(i.skinId)!, '', i)).join('') + `</div><button data-close>Забрать</button></div>`;
+    this.revealModal.hidden = false;
   }
 
   // ---------- настройки ----------
@@ -1297,7 +1594,7 @@ export class UI {
     $('gold').textContent = String(d.gold);
     $('silver').textContent = String(d.silver);
     $('level').textContent = String(info.level);
-    $('pass-level').textContent = String(info.level);
+    $('pass-level').textContent = String(this.eco.passLevel());
     $('xp-text').textContent = `${info.current} / ${info.need}`;
     $('xp-fill').style.width = `${(info.current / info.need) * 100}%`;
     const total = d.items.length + Object.values(d.cases).reduce((a, b) => a + b, 0);
@@ -1357,8 +1654,13 @@ export class UI {
     const section = (cls: string, title: string, cards: string) =>
       `<section class="shop-group ${cls}"><h3>${title}</h3><div class="grid">${cards}</div></section>`;
     const byCurrency = (gold: boolean) =>
-      CASES.filter((c) => (c.currency === 'gold') === gold).map(caseCard).join('');
+      CASES.filter((c) => (c.currency === 'gold') === gold && !PASS_ONLY_CASES.has(c.id)).map(caseCard).join('');
+    const bundles = (currency: 'gold' | 'silver') => BUNDLES.filter((b) => b.currency === currency).map((b) => this.bundleCard(b)).join('');
+    const big = (cls: string, title: string, cards: string) =>
+      `<section class="shop-group ${cls}"><h3>${title}</h3><div class="grid bundles">${cards}</div></section>`;
     $('cases').innerHTML =
+      big('gold', 'Наборы за Gold', bundles('gold')) +
+      big('silver', 'Большие наборы за Silver', bundles('silver')) +
       section('gold', 'Кейсы за Gold', byCurrency(true)) +
       section('silver', 'Кейсы и боксы за Silver', byCurrency(false)) +
       section('', 'Фрагменты поштучно', RARITIES.map((r) => this.fragmentCard(r, true)).join(''));
@@ -1386,8 +1688,9 @@ export class UI {
       ? `<button data-act="stick" data-id="${item.uid}">Наклеить</button>`
       : `<button data-act="equip" data-id="${item.uid}" ${on ? 'disabled' : ''}>${on ? 'Экипировано' : 'Экипировать'}</button>`;
     if (s.kind === 'weapon') actions += `<button data-act="charm" data-id="${item.uid}">Брелок</button>`;
-    if (!s.starter) actions += `<button data-act="sell" data-id="${item.uid}">Продать за ${this.eco.sellValue(s.id, item.stattrak)} G</button>`;
-    if (s.kind !== 'sticker' && !s.starter) {
+    if (isBound(item)) actions += '<small>Из набора: не продаётся и не разбирается</small>';
+    else if (!s.starter) actions += `<button data-act="sell" data-id="${item.uid}">Продать за ${this.eco.sellValue(s.id, item.stattrak)} G</button>`;
+    if (s.kind !== 'sticker' && !s.starter && !isBound(item)) {
       actions += `<button data-act="dismantle" data-id="${item.uid}">` +
         `${this.dismantleArmed === item.uid ? 'Точно разобрать?' : `Разобрать (+${DISMANTLE_YIELD} фрагм.)`}</button>`;
     }
@@ -1747,6 +2050,8 @@ export class UI {
       .join('');
     const row = document.createElement('li');
     const you = $('nickname').textContent;
+    // прогресс заданий: только убийства самого игрока
+    if (e.killer === you && e.killerTeam === 'ally' && e.victimTeam !== 'ally') this.eco.questKill(e.weapon, !!e.flags.headshot);
     const victim = e.victimTeam === 'ally' && e.victim === you
       ? 'you' : `${sideOfTeam(e.victimTeam, this.eco.data.side)}:${e.victim}`;
     this.deaths.set(victim, (this.deaths.get(victim) ?? 0) + 1);
