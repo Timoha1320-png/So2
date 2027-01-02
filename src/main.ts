@@ -46,6 +46,8 @@ const viewScene = new THREE.Scene();
 const viewCamera = new THREE.PerspectiveCamera(60, 1, 0.01, 10);
 const viewSun = new THREE.DirectionalLight(0xffffff, 1.2);
 viewSun.position.set(-1, 2, 1);
+viewSun.color.set(0xffe4bd);
+viewSun.intensity = 1.8;
 viewScene.add(new THREE.HemisphereLight(0xffffff, 0x665544, 2), viewSun);
 const viewModel = new THREE.Group();
 viewScene.add(viewModel);
@@ -258,110 +260,72 @@ function patterned(
     for (let i = 2; i < points.length; i += 2) g.lineTo(points[i], points[i + 1]);
     g.stroke();
   };
-  if (style === 'gradient' || style === 'gold') {
-    // края совпадают, поэтому при повторе нет шва
-    const stops = style === 'gold' ? [a, glow, b, a, b, glow, a] : [a, b, glow, b, a];
-    const fill = g.createLinearGradient(0, 0, 64, 64);
-    stops.forEach((color, i) => fill.addColorStop(i / (stops.length - 1), color));
-    g.fillStyle = fill;
-    g.fillRect(0, 0, 64, 64);
-    if (style === 'gold') for (let x = -64; x < 64; x += 16) line('rgba(255,255,255,.35)', 1.5, [x, 0, x + 64, 64]);
-  } else if (style === 'neon') {
-    for (let y = 8; y < 64; y += 32) {
-      line(b, 5, [0, y + 12, 16, y, 32, y + 12, 48, y, 64, y + 12]);
-      line(glow, 2, [0, y + 20, 64, y + 20]);
-    }
-  } else if (style === 'dragon') {
-    g.strokeStyle = b;
-    g.lineWidth = 3;
-    for (let row = 0; row <= 5; row++) {
-      for (let x = row % 2 ? 0 : 8; x <= 64; x += 16) {
-        g.beginPath();
-        g.arc(x, row * 13, 8, 0, Math.PI);
-        g.stroke();
-        g.fillStyle = glow;
-        g.fillRect(x - 1.5, row * 13 + 2, 3, 3);
-      }
-    }
-    line(glow, 3, [0, 32, 14, 20, 30, 40, 46, 24, 64, 32]);
-  } else if (style === 'carbon') {
-    for (let y = 0; y < 64; y += 8) {
-      for (let x = 0; x < 64; x += 8) {
-        g.fillStyle = (x + y) % 16 ? b : 'rgba(0,0,0,.25)';
-        g.fillRect(x, y, 7, 7);
-      }
-    }
-    line(glow, 3, [0, 48, 64, 48]);
-  } else if (style !== 'solid') {
-    for (let x = -96; x <= 96; x += 32) line(b, 9, [x - 8, -8, x + 72, 72]);
-  } else {
-    line(b, 10, [0, 44, 64, 44]);
-    line(glow, 3, [0, 55, 64, 55]);
-  }
-  // детализация поверх узора: камуфляж, объём, зерно и потёртости (всегда одинаковые для паттерна)
-  let seed = (pattern ?? 7) + 1;
+  let seed = (pattern ?? 7) * 97 + a.charCodeAt(1) * 31 + b.charCodeAt(2) + 1;
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  const blot = (color: string, x: number, y: number, rx: number, ry: number) => {
+  const poly = (color: string, points: number[]) => {
     g.fillStyle = color;
     g.beginPath();
-    g.ellipse(x, y, rx, ry, rnd() * 3, 0, Math.PI * 2);
+    g.moveTo(points[0], points[1]);
+    for (let k = 2; k < points.length; k += 2) g.lineTo(points[k], points[k + 1]);
+    g.closePath();
     g.fill();
   };
-  // второй слой узора по стилю
-  if (style === 'gold') {
-    for (let i = 0; i < 40; i++) {
-      const x = rnd() * 64;
-      const y = rnd() * 64;
-      const r = 1.5 + rnd() * 3;
-      for (const [color, shift] of [['rgba(70,40,0,.6)', 0], ['rgba(255,245,190,.7)', 0.25]] as const) {
-        g.strokeStyle = color;
-        g.lineWidth = 0.3;
-        g.beginPath();
-        g.arc(x, y + shift, r, 0, 4.4);
-        g.arc(x + r * 0.4, y + shift, r * 0.5, 4.4, 8);
-        g.stroke();
-      }
+  const metalFill = (stops: string[]) => {
+    const fill = g.createLinearGradient(0, 0, 64, 64);
+    stops.forEach((color, k) => fill.addColorStop(k / (stops.length - 1), color));
+    g.fillStyle = fill;
+    g.fillRect(0, 0, 64, 64);
+  };
+  /** рваное пятно камуфляжа с копиями через край, без швов */
+  const blob = (color: string, x: number, y: number, radius: number) => {
+    const shape = Array.from({ length: 9 }, () => radius * (0.4 + rnd()));
+    for (const dx of [-64, 0, 64]) for (const dy of [-64, 0, 64]) {
+      poly(color, shape.flatMap((r, k) => [
+        x + dx + Math.cos((k / 9) * Math.PI * 2) * r * 1.5, y + dy + Math.sin((k / 9) * Math.PI * 2) * r * 0.7,
+      ]));
+    }
+  };
+  if (style === 'gradient' || style === 'gold') {
+    metalFill(style === 'gold' ? [a, glow, b, a, b, glow, a] : [a, b, glow, b, a]);
+    for (let k = -64; k < 64; k += 8) line('rgba(255,255,255,.22)', 0.4 + rnd() * 2, [k, 0, k + 64, 64]);
+    for (let k = 0; k < 6; k++) line(glow, 0.5, [0, k * 11, 20, k * 11 - 8, 44, k * 11 + 8, 64, k * 11]);
+  } else if (style === 'carbon' || style === 'neon') {
+    for (let y = 0; y < 64; y += 2) for (let x = 0; x < 64; x += 2) {
+      const flip = ((x + y) / 2) % 2 === 0;
+      g.fillStyle = flip ? 'rgba(255,255,255,.13)' : 'rgba(0,0,0,.4)';
+      g.fillRect(x, y, flip ? 2 : 1, flip ? 1 : 2);
+    }
+    for (let k = 0; k < 4; k++) {
+      const y = 6 + k * 16;
+      const path = [0, y, 18, y, 30, y + 9, 48, y + 9, 56, y, 64, y];
+      const color = k % 2 ? b : glow;
+      g.globalAlpha = 0.35;
+      line(color, style === 'neon' ? 4 : 2.5, path);
+      g.globalAlpha = 1;
+      line(color, style === 'neon' ? 1.6 : 0.9, path);
+      if (style === 'neon') line('#ffffff', 0.35, path);
     }
   } else if (style === 'dragon') {
-    for (let row = 0; row < 16; row++) {
-      for (let col = 0; col < 14; col++) {
-        const x = col * 5 + (row % 2) * 2.5;
-        line('rgba(255,255,255,.3)', 0.35, [x - 2, row * 4, x, row * 4 + 2.6, x + 2, row * 4]);
-        line('rgba(0,0,0,.45)', 0.5, [x - 2, row * 4 + 0.8, x, row * 4 + 3.4, x + 2, row * 4 + 0.8]);
-      }
+    metalFill([a, b, a]);
+    for (let row = 0; row <= 16; row++) for (let col = 0; col <= 10; col++) {
+      const x = col * 6.4 + (row % 2) * 3.2;
+      const y = row * 4;
+      const scale = [x - 3.2, y, x + 3.2, y, x + 2.4, y + 3.6, x, y + 5.6, x - 2.4, y + 3.6];
+      poly((col + row) % 5 ? b : glow, scale);
+      poly('rgba(0,0,0,.28)', [x, y, x + 3.2, y, x + 2.4, y + 3.6, x, y + 5.6]);
+      line('rgba(0,0,0,.7)', 0.45, [...scale.slice(2), x - 3.2, y]);
+      line('rgba(255,255,255,.45)', 0.25, [x - 2.6, y + 0.6, x - 1.8, y + 3.2, x, y + 4.6]);
     }
-  } else if (style === 'neon') {
-    for (let i = 0; i < 12; i++) {
-      const x = rnd() * 60;
-      const y = rnd() * 60;
-      line(i % 2 ? glow : b, 0.5, [x, y + 2, x + 2, y, x + 5, y, x + 7, y + 2, x + 5, y + 4, x + 2, y + 4, x, y + 2]);
-    }
+  } else {
+    metalFill([a, b, a]);
+    const tones = [b, glow, 'rgba(0,0,0,.55)', a, 'rgba(255,255,255,.22)'];
+    for (let k = 0; k < 45; k++) blob(tones[k % tones.length], rnd() * 64, rnd() * 64, 3 + rnd() * 6);
   }
-  if (!style || style === 'solid') {
-    g.globalAlpha = 0.55;
-    for (let i = 0; i < 34; i++) blot([b, glow, '#101218'][i % 3], rnd() * 64, rnd() * 64, 2 + rnd() * 6, 1 + rnd() * 3);
-    g.globalAlpha = 1;
-  }
-  if (style === 'neon') {
-    g.shadowColor = glow;
-    g.shadowBlur = 18;
-    line(glow, 0.7, [0, 6, 20, 6, 28, 14, 64, 14]);
-    line(b, 0.7, [0, 40, 36, 40, 44, 32, 64, 32]);
-    g.shadowBlur = 0;
-  }
-  const sheen = g.createLinearGradient(0, 0, 0, 64);
-  ['rgba(255,255,255,.16)', 'rgba(255,255,255,0)', 'rgba(0,0,0,.24)', 'rgba(255,255,255,0)', 'rgba(255,255,255,.16)']
-    .forEach((color, i) => sheen.addColorStop(i / 4, color));
-  g.fillStyle = sheen;
-  g.fillRect(0, 0, 64, 64);
-  for (let i = 0; i < 1400; i++) {
-    g.fillStyle = i % 2 ? 'rgba(255,255,255,.1)' : 'rgba(0,0,0,.14)';
-    g.fillRect(rnd() * 64, rnd() * 64, 0.25, 0.25);
-  }
-  for (let i = 0; i < 70; i++) {
+  // потёртости до металла
+  for (let k = 0; k < 90; k++) {
     const x = rnd() * 64;
     const y = rnd() * 64;
-    line(i % 3 ? 'rgba(235,240,250,.28)' : 'rgba(0,0,0,.35)', 0.12 + rnd() * 0.2, [x, y, x + 1 + rnd() * 6, y + rnd() * 1.5 - 0.5]);
+    line(k % 3 ? 'rgba(235,240,250,.3)' : 'rgba(0,0,0,.3)', 0.08 + rnd() * 0.18, [x, y, x + 1 + rnd() * 5, y + rnd() - 0.5]);
   }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -377,7 +341,7 @@ function patterned(
   const [metalness, roughness] = FINISH[style ?? 'solid'];
   // глянцевый лак поверх краски
   const material = new THREE.MeshPhysicalMaterial({
-    color: 0xffffff, metalness, roughness, envMap, map: tex, clearcoat: 0.7, clearcoatRoughness: 0.18,
+    color: 0xffffff, envMapIntensity: 1.25, metalness, roughness, envMap, map: tex, clearcoat: 0.7, clearcoatRoughness: 0.18,
     bumpMap: surface(), bumpScale: 0.4, roughnessMap: surface(), metalnessMap: surface(),
   });
   if (style === 'neon') {
@@ -1304,13 +1268,17 @@ function buildArm({ hand, radius, turn, trigger, pose, reach }: ArmSpec): THREE.
   // запястье, ремешок и предплечье: локоть всегда уходит вниз, назад и в свою сторону
   const wrist = new THREE.Vector3(hand * (radius + 0.012), -0.034, 0.03).applyQuaternion(turn);
   const elbow = wrist.clone().add(reach ? new THREE.Vector3(...reach) : new THREE.Vector3(hand * 0.11, -0.22, 0.14));
-  const at = (k: number) => wrist.clone().lerp(elbow, k);
+  // предплечье уходит далеко за нижний край экрана
+  const FOREARM = 0.55;
+  elbow.sub(wrist).normalize().multiplyScalar(FOREARM).add(wrist);
+  // манжета и ремешок остаются у запястья
+  const at = (k: number) => wrist.clone().lerp(elbow, k >= 0.6 ? k : (k * 0.27) / FOREARM);
   limb(arm, skinPaint, new THREE.Vector3(hand * (radius + 0.012), -0.012, 0.012).applyQuaternion(turn), at(0.08), 0.029);
   limb(arm, leather, at(0.07), at(0.17), 0.033, 0.035);
   limb(arm, accent, at(0.105), at(0.125), 0.0355, 0.036);
   const buckle = at(0.115);
   add(arm, soft(0.018, 0.012, 0.022), brightSteel(), buckle.x - hand * 0.028, buckle.y + 0.024, buckle.z);
-  limb(arm, sleeve, at(0.16), at(1), 0.034, 0.042);
+  limb(arm, sleeve, at(0.16), at(1), 0.034, 0.048);
   limb(arm, sleeve, at(0.17), at(0.25), 0.041, 0.043); // манжета
   limb(arm, sleeve, at(0.62), at(0.68), 0.04, 0.041); // складка
   return arm;
@@ -1336,6 +1304,22 @@ function aim(target: THREE.Object3D, { blade, spine }: KnifeHold): void {
   const z = new THREE.Vector3(...blade).normalize().negate();
   const y = new THREE.Vector3(...spine).addScaledVector(z, -new THREE.Vector3(...spine).dot(z)).normalize();
   target.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(y.clone().cross(z), y, z));
+}
+
+/** расширяет плоские детали по ширине, не искажая стволы и прочие тела вращения */
+const THICK = 1.35;
+function thicken(root: THREE.Object3D): void {
+  const done = new Set<THREE.BufferGeometry>();
+  root.traverse((o) => {
+    if (o === root) return;
+    o.position.x *= THICK;
+    if (!(o instanceof THREE.Mesh) || done.has(o.geometry)) return;
+    const flat = o.geometry instanceof THREE.BoxGeometry || o.geometry instanceof THREE.ExtrudeGeometry
+      || o.geometry instanceof RoundedBoxGeometry;
+    if (!flat || o.rotation.y || o.rotation.z) return;
+    done.add(o.geometry);
+    o.geometry.scale(THICK, 1, 1);
+  });
 }
 
 function buildViewModel(): void {
@@ -1393,16 +1377,17 @@ function buildViewModel(): void {
     });
     rightRest.set(0, -0.005, hold?.grip ?? 0.08).multiplyScalar(1.2).applyQuaternion(model.group.quaternion);
   } else {
-    rightArm = buildArm({ hand: 1, radius: 0.02, turn: turnX(-0.25), trigger: true });
+    thicken(model.group);
+    rightArm = buildArm({ hand: 1, radius: 0.025, turn: turnX(-0.25), trigger: true });
     rightRest.set(0, -0.09, 0.062);
   }
   const pistol = w.slot === 'pistol';
   leftArm = w.melee
     ? buildArm({ hand: -1, radius: 0.019, turn: turnX(-0.9), pose: 'relaxed' })
     // пистолет: левая ладонь снизу обнимает пальцы правой
-    : pistol ? buildArm({ hand: -1, radius: 0.033, turn: turnX(-0.35), reach: [-0.16, -0.2, 0.13] })
+    : pistol ? buildArm({ hand: -1, radius: 0.039, turn: turnX(-0.35), reach: [-0.16, -0.2, 0.13] })
       // цевьё: ладонь под стволом, локоть согнут и уведён влево
-      : buildArm({ hand: -1, radius: 0.027, turn: UNDER, reach: [-0.2, -0.17, 0.15] });
+      : buildArm({ hand: -1, radius: 0.035, turn: UNDER, reach: [-0.2, -0.17, 0.15] });
   // общий узел: правый кулак встаёт чуть левее и выше GUN_POS, анимации внутри не смещаются
   const rig = new THREE.Group();
   rig.position.set(-0.04, 0.03, 0.15).sub(rightRest);
@@ -1724,6 +1709,7 @@ function startMatch(m: GameMode, side: Side): void {
   const addBot = (team: Team, index: number) => {
     const botSide = team === 'ally' ? side : otherSide(side);
     const bot = new Bot(team, index, botSide);
+    bot.mesh.traverse((o) => (o.castShadow = true));
     bot.weapon = botWeapon(botSide, m);
     restyle(bot.mesh, botSide);
     bot.mesh.traverse((o) => (o.userData.bot = bot));
@@ -2584,15 +2570,6 @@ const latch = (t: number, from: number, to: number) => {
   return u < 0.8 ? ease(u / 0.8) : 1 - Math.sin(((u - 0.8) / 0.2) * Math.PI) * 0.05;
 };
 
-/** осмотр клинком на свет: время, крен вокруг клинка, поворот, наклон */
-const BLADE_INSPECT: number[][] = [
-  [0, 0, 0, 0],
-  [0.22, 1.1, 0.4, 0.1],
-  [0.44, 1.25, 0.5, 0.15],
-  [0.68, -1, 0.2, -0.08],
-  [0.86, -1.1, 0.25, -0.1],
-  [1, 0, 0, 0],
-];
 /** точка хвата, вокруг которой наклоняется клинок */
 const GRIP = new THREE.Vector3(0, 0, 0.08);
 const ringOffset = new THREE.Vector3();
@@ -2628,22 +2605,33 @@ function animateKnife(m: Model, pose: Pose): void {
     return;
   }
 
-  // колющие ножи бьют вперёд, остальные рубят
+  // колющие ножи бьют вперёд, остальные рубят по дуге
   const stabbing = knife === 'stiletto' || knife === 'sting' || knife === 'tanto';
   const side = attackCount % 2 ? 1 : -1;
+  const p = clamp01((attackTime / ANIM_TIME.attack) * 1.25);
+  const strike = attackTime < ANIM_TIME.attack ? Math.sin(p * Math.PI) : 0;
+  const sweep = Math.cos(ease(p) * Math.PI); // 1 → -1: замах и проход перед прицелом
   if (stabbing) {
-    pose.pos.z -= hit * 0.28;
-    pose.pos.x -= hit * 0.12;
-    pose.rot.y += hit * 0.35;
+    pose.pos.z -= strike * 0.28;
+    pose.pos.x -= strike * 0.13;
+    pose.pos.y += strike * 0.06;
+    pose.rot.y += strike * 0.3;
   } else {
-    pose.pos.x -= hit * 0.18;
-    pose.pos.z -= hit * 0.15;
-    pose.rot.x -= hit * (knife === 'kukri' ? 0.9 : 0.4);
-    pose.rot.y += hit * 0.8;
-    pose.rot.z += hit * 0.6 * side;
+    pose.pos.x += strike * (side * sweep * 0.14 - 0.13);
+    pose.pos.y += strike * (sweep * 0.07 + 0.04);
+    pose.pos.z -= strike * 0.14;
+    pose.rot.z += strike * side * sweep * 1.1;
+    pose.rot.y += strike * (0.5 - side * sweep * 0.5);
+    pose.rot.x -= strike * (knife === 'kukri' ? 0.8 : 0.35);
   }
-  pose.pos.x -= show * 0.1;
-  pose.pos.y += show * 0.04;
+  // осмотр: нож перед камерой, сначала одним боком, потом другим
+  pose.pos.x += (0.07 - pose.pos.x) * show;
+  pose.pos.y += (-0.13 - pose.pos.y) * show;
+  const flipSides = Math.sin(t * Math.PI * 2) * show;
+  if (style !== 'flip') {
+    pose.rot.y += flipSides * 0.8;
+    pose.rot.z += flipSides * 0.35;
+  }
 
   const spin = m.spins[0];
   const pivot = PIVOTS[knife] ?? [0, 0, 0.07];
@@ -2672,9 +2660,8 @@ function animateKnife(m: Model, pose: Pose): void {
     ringOffset.set(0.055, pivot[1], pivot[2] - GRIP.z).multiplyScalar(1.2 * onRing).applyQuaternion(m.group.quaternion);
     rightArm.position.add(ringOffset);
   } else {
-    // спокойный наклон вокруг рукояти: грани по очереди ловят свет
-    const [roll, turn, tip] = inspectTime < 0 ? [0, 0, 0] : sample(BLADE_INSPECT, t);
-    spin.rotation.set(tip, turn, roll);
+    // лёгкий крен клинка, чтобы грани ловили свет
+    spin.rotation.set(0, 0, flipSides * 0.5);
     spin.position.sub(GRIP).applyEuler(spin.rotation).add(GRIP);
   }
 }
@@ -2892,6 +2879,53 @@ function updateSpectator(dt: number): boolean {
   return true;
 }
 
+let spectatorKey = '';
+function syncSpectatorView(watching: boolean): void {
+  const key = watching && spectated ? `${spectated.name}:${spectated.weapon}` : '';
+  if (key !== spectatorKey) {
+    spectatorKey = key;
+    const own = player.weapon;
+    const held = nade;
+    if (watching && spectated) { player.weapon = spectated.weapon; nade = null; }
+    buildViewModel();
+    player.weapon = own;
+    nade = held;
+  }
+  if (!key || !spectated) return;
+  // пока есть цель, оружие поднято ближе к центру
+  const aiming = !!spectated.target?.alive;
+  viewModel.position.copy(GUN_POS);
+  if (aiming) viewModel.position.x *= 0.7;
+  viewModel.rotation.set(0, aiming ? 0.03 : 0.1, 0);
+}
+
+// ---------- свет и мягкие тени ----------
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+scene.add(new THREE.HemisphereLight(0xdcefff, 0x9a7a55, 0.45));
+let litName = '';
+function litMap(): void {
+  if (litName === map.name) return;
+  litName = map.name;
+  map.group.traverse((o) => {
+    if (o instanceof THREE.DirectionalLight) {
+      o.color.lerp(new THREE.Color(0xffd9a0), 0.35);
+      o.intensity *= 1.2;
+      o.castShadow = true;
+      o.shadow.mapSize.set(1024, 1024);
+      const cam = o.shadow.camera;
+      cam.left = cam.bottom = -45;
+      cam.right = cam.top = 45;
+      cam.far = 100;
+      o.shadow.bias = -0.0005;
+      o.shadow.normalBias = 0.04;
+    } else if (o instanceof THREE.Mesh && !(o.material as THREE.Material).transparent
+      && (o.material as THREE.Material).side !== THREE.BackSide) {
+      o.castShadow = o.receiveShadow = true;
+    }
+  });
+}
+
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05);
@@ -2909,6 +2943,7 @@ renderer.setAnimationLoop(() => {
   const inMatch = !$('hud').hidden;
   const scoped = inMatch && aiming && WEAPONS[player.weapon].slot === 'sniper';
   hero.visible = !inMatch;
+  litMap();
   let fov = 40;
   const spectating = inMatch && updateSpectator(dt);
   if (spectating) {
@@ -2936,11 +2971,12 @@ renderer.setAnimationLoop(() => {
     clamp01((GRENADES.smoke.radius - camera.position.distanceTo(s.pos)) / 1.5)
     * clamp01(s.age / 1.2) * clamp01((SMOKE_TIME - s.age) / 2)), 0) : 0;
   fogScreen.style.opacity = String(inside * 0.92);
-  if (inMatch && !paused) animateViewModel(dt);
+  syncSpectatorView(spectating);
+  if (inMatch && !paused && !spectating) animateViewModel(dt);
 
   renderer.clear();
   renderer.render(scene, camera);
-  if (inMatch && player.alive && !scoped) {
+  if (inMatch && (spectating || (player.alive && !scoped))) {
     renderer.clearDepth();
     renderer.render(viewScene, viewCamera);
   }
