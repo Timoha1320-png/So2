@@ -348,18 +348,28 @@ export interface SaveData {
   pendingFragments: Partial<Record<Rarity, number>>;
   settings: Settings;
   stats: PlayerStats;
-  /** общий рейтинг соревновательных режимов */
+  /** копия ELO выбранного рейтингового режима: её читают bots.ts и main.ts */
   elo: number;
+  /** отдельный рейтинг каждого режима */
+  ratings: Record<RankedMode, ModeRating>;
+  /** последний выбранный рейтинговый режим */
+  rankedMode: RankedMode;
 }
 
 // ---------- ранги FACEIT ----------
 export const RANKED_MODES: GameMode[] = ['duel', 'allies', 'defuse'];
-export const ELO_START = 500;
+export type RankedMode = 'defuse' | 'allies' | 'duel';
+export interface ModeRating { elo: number; level: number }
+export const MAX_ACCOUNTS = 3;
+export interface AccountInfo { id: string; nickname: string; active: boolean }
+export const ELO_START = 100;
 export const ELO_MIN = 100;
 export const ELO_WIN = 50;
 export const ELO_LOSS = 20;
 /** минимальный ELO для уровней 1–10 */
-export const FACEIT_THRESHOLDS = [100, 501, 751, 901, 1051, 1201, 1351, 1531, 1751, 2001];
+export const FACEIT_THRESHOLDS = [100, 200, 300, 450, 600, 750, 900, 1100, 1300, 1500];
+/** старая шкала: нужна только для переноса уровня из прежних сохранений */
+export const LEGACY_FACEIT_THRESHOLDS = [100, 501, 751, 901, 1051, 1201, 1351, 1531, 1751, 2001];
 export const faceitLevel = (elo: number): number => Math.max(1, FACEIT_THRESHOLDS.filter((min) => elo >= min).length);
 export const faceitColor = (level: number): string =>
   level >= 9 ? '#ef4444' : level >= 6 ? '#f97316' : level >= 4 ? '#facc15' : '#a8a29e';
