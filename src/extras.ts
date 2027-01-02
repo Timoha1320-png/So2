@@ -20,6 +20,11 @@ let hits = 0, headHits = 0, headRow = 0, multi = 0, lastKill = 0, roundKills = 0
 const el = (tag: string, css: string, parent: HTMLElement = document.body): HTMLElement => {
   const node = document.createElement(tag);
   node.style.cssText = css;
+  // main.ts гасит свайпы везде, кроме .scroll: без этого окно не прокрутить
+  if (css.startsWith(PANEL)) {
+    node.className = 'scroll';
+    node.style.touchAction = css.includes('touch-action:none') ? 'none' : 'pan-y';
+  }
   parent.appendChild(node);
   return node;
 };
@@ -100,7 +105,9 @@ function range(): void {
 }
 
 function menu(note = ''): void {
-  document.getElementById('x-menu')?.remove();
+  const old = document.getElementById('x-menu');
+  const scroll = old?.scrollTop ?? 0;
+  old?.remove();
   const box = el('div', PANEL);
   box.id = 'x-menu';
   const level = localStorage.getItem('so2-difficulty') ?? 'normal';
@@ -118,6 +125,7 @@ function menu(note = ''): void {
       if (confirm('Обменять 10 незадействованных скинов на 1?')) menu(contract(Number(b.dataset.c)));
     } else { box.remove(); if ('range' in b.dataset) range(); }
   };
+  box.scrollTop = scroll; // после выбора остаёмся на том же месте
 }
 
 let openButton: HTMLElement;
