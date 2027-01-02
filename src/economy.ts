@@ -1139,6 +1139,8 @@ const RANK_KEY: Record<RankedMode, RankKey> = { defuse: 'competitive', allies: '
 
 export type PassSave = Omit<SaveData, 'ratings'> & {
   ranks: Ranks;
+  /** 2 = соревновательный и союзники уже отделены от старого общего рейтинга */
+  ranksV: number;
   goldPass: boolean;
   goldClaimed: number[];
   quests: QuestLog;
@@ -1270,14 +1272,15 @@ const toRating = (elo: number): ModeRating => ({ elo, level: faceitLevel(elo) })
 const rankedId = (v: unknown): RankedMode => (v === 'allies' || v === 'duel' ? v : 'defuse');
 
 function cleanRanks(d: Partial<PassSave> & { ratings?: Partial<Record<RankedMode, ModeRating>> }): Ranks {
-  // совсем старое сохранение с одним общим ELO: переносим его уровень
+  const pick = (v: unknown): ModeRating => toRating(Math.max(ELO_MIN, Number(v) || ELO_START));
+  if (d.ranksV === 2) {
+    return { competitive: pick(d.ranks?.competitive?.elo), allies: pick(d.ranks?.allies?.elo), duel: pick(d.ranks?.duel?.elo) };
+  }
+  // разовый перенос: прежний прогресс остаётся только у дуэли, остальные режимы с 1 уровня
   const old = Number(d.elo) || 0;
   const level = Math.max(1, LEGACY_FACEIT_THRESHOLDS.filter((min) => old >= min).length);
-  const one = (mode: RankedMode): ModeRating => {
-    const elo = Number(d.ranks?.[RANK_KEY[mode]]?.elo ?? d.ratings?.[mode]?.elo) || FACEIT_THRESHOLDS[level - 1];
-    return toRating(Math.max(ELO_MIN, elo));
-  };
-  return { competitive: one('defuse'), allies: one('allies'), duel: one('duel') };
+  const duel = d.ranks?.duel?.elo ?? d.ratings?.duel?.elo ?? FACEIT_THRESHOLDS[level - 1];
+  return { competitive: pick(ELO_START), allies: pick(ELO_START), duel: pick(duel) };
 }
 
 const fresh = (): PassSave => ensureStarter<PassSave>({
@@ -1288,6 +1291,7 @@ const fresh = (): PassSave => ensureStarter<PassSave>({
   xp: 0, passClaimed: [], cases: {}, lastDaily: '', settings: defaultSettings(),
   promoUsed: [], levelClaimed: [], charms: {}, fragments: noFragments(), pendingFragments: {},
   stats: emptyStats(), elo: ELO_START,
+  ranksV: 2,
   ranks: { competitive: toRating(ELO_START), allies: toRating(ELO_START), duel: toRating(ELO_START) },
   rankedMode: 'defuse',
   goldPass: false, goldClaimed: [], quests: emptyQuests(),
@@ -1462,6 +1466,7 @@ function load(): PassSave {
       fragments,
       pendingFragments,
       stats: cleanStats(d.stats),
+      ranksV: 2,
       ranks: cleanRanks(d),
       rankedMode: rankedId(d.rankedMode),
       elo: cleanRanks(d)[RANK_KEY[rankedId(d.rankedMode)]].elo,
@@ -1509,6 +1514,41 @@ const ACCOUNT_CSS = `
 .acc-row { display: flex; gap: 6px; margin-bottom: 6px; }
 .acc-row button:first-child { flex: 1; }
 `;
+
+// ---------- управление камерой (общее для устройства) ----------
+export interface Controls { ads: number; smooth: number; accel: number; gyro: boolean; gyroSens: number }
+const CONTROLS_KEY = 'standvibe-controls-v1';
+function loadControls(): Controls {
+  let d: Partial<Controls> = {};
+  try {
+    d = JSON.parse(localStorage.getItem(CONTROLS_KEY) ?? '{}') ?? {};
+  } catch { /* берём значения по умолчанию */ }
+  const num = (v: unknown, min: number, max: number, def: number): number =>
+    typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : def;
+  return {
+    ads: num(d.ads, 0.1, 2.5, 1), smooth: num(d.smooth, 0, 100, 0), accel: num(d.accel, 0, 2, 0),
+    gyro: d.gyro === true, gyroSens: num(d.gyroSens, 0.2, 3, 1),
+  };
+}
+export const controls: Controls = loadControls();
+export function setControls(patch: Partial<Controls>): void {
+  Object.assign(controls, patch);
+  try {
+    localStorage.setItem(CONTROLS_KEY, JSON.stringify(controls));
+  } catch { /* приватный режим */ }
+}
+
+/** iOS выдаёт доступ к датчикам только из обработчика нажатия */
+export async function requestGyro(): Promise<boolean> {
+  const ask = (window.DeviceOrientationEvent as any)?.requestPermission;
+  if (!window.DeviceOrientationEvent) return false;
+  if (!ask) return true;
+  try {
+    return (await (DeviceOrientationEvent as any).requestPermission()) === 'granted';
+  } catch {
+    return false;
+  }
+}
 
 export class Economy {
   data: PassSave = load();
