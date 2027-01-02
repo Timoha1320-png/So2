@@ -92,6 +92,26 @@ const SHAPES: Record<WeaponId, [string, string, string]> = {
   mantis: ['M40 18Q70 0 96 8Q72 10 66 20Q58 30 44 27Z', 'M50 18Q66 7 84 8Q66 13 58 22Z', 'M12 30L36 18L43 27L20 38ZM8 31a5 5 0 1 0 10 0a5 5 0 1 0-10 0Z'],
 };
 
+/** штрихи, отличающие каждую модель: рёбра, винты, прорези, дол клинка */
+const EXTRA: Record<WeaponId, string> = {
+  akr: 'M68 15H84M49 27q3 5 11 8M8 21L22 18M28 18H38', akr12: 'M72 15H92M46 27l8 10M30 12H66M6 18H20',
+  m4: 'M50 18H64M68 15H92M43 27H50M43 31H50', m4a1: 'M66 15V20M71 15V20M76 15V20M81 15V20M86 15V20M43 28H50',
+  m16: 'M52 16V19M57 16V19M62 16V19M67 16V19M76 15H96M48 27l5 5', val: 'M58 14V21M65 14V21M72 14V21M79 14V21M86 14V21M8 22L24 19',
+  famas: 'M12 19H28M32 12H58M76 15H94', fnfal: 'M44 17H62M70 15H90M48 28l8 4M6 23L24 19',
+  awm: 'M6 20H18M68 18H96M92 16V21M44 25H50', m40: 'M8 22L24 19M42 18H60M68 18H96', m110: 'M44 15V19M50 15V19M56 15V19M62 15V19M70 18H96',
+  deagle: 'M24 11H76M62 10V19M66 10V19M33 27l8 8M48 24q2 7-6 6', usp: 'M56 12V19M60 12V19M64 12V19M72 14H88M32 28H42',
+  g22: 'M30 16H72M60 12V18M34 28H42M50 21H66', p350: 'M30 17H72M64 11V19M68 11V19M34 29H43',
+  fiveseven: 'M30 18H76M62 12V19M37 29H43', tec9: 'M70 17h2M75 17h2M80 17h2M54 27h6M55 32h6', mac10: 'M54 12V21M58 12V21M44 28H50M44 33H50',
+  ump45: 'M26 20H68M50 28H56M50 33H56M8 16V24', mp5: 'M54 17H66M72 15V18M48 27l10 9M6 16H18', mp7: 'M48 28H52M48 33H52M36 15H58M64 27H67',
+  mallard: 'M60 20H86M66 21V26M70 21V26M74 21V26M8 24L28 20', fabm: 'M60 16H92M64 25V27M69 25V27M74 25V27M8 24L26 19',
+  sm1014: 'M62 16H95M62 21H88M42 24H54M8 24L26 19', spas: 'M66 14V18M71 14V18M76 14V18M81 14V18M64 23H84',
+  m60: 'M72 17H96M44 27H56M44 31H56M30 12q10-7 24 0', butterfly: 'M10 10L40 17M10 30L40 23M56 20H82',
+  karambit: 'M52 18Q68 10 80 19M32 24L46 22', m9: 'M46 15l3-3 3 3 3-3 3 3 3-3 3 3M12 21H30', sting: 'M44 21H86M15 19v4M21 19v4M27 19v4',
+  daggers: 'M44 12L58 9M44 28L58 31M20 8v8M26 8v8M20 24v8M26 24v8', jkommando: 'M40 22Q70 24 90 18M14 19l4 4M22 19l4 4',
+  kunai: 'M50 20H90M24 17l4 6M32 17l4 6M40 17l4 6', tanto: 'M40 20H84L94 17M12 19l4 4M20 19l4 4',
+  kukri: 'M44 24Q68 18 90 30M14 18v6M22 18v6', stiletto: 'M40 21H86M16 21h14', mantis: 'M52 22Q66 8 88 8M20 34l18-12',
+};
+
 const svg = (body: string, cls = 'wicon', viewBox = '0 0 100 40', w = 96, h = 38): string =>
   `<svg class="${cls}" viewBox="${viewBox}" width="${w}" height="${h}" aria-hidden="true">${body}</svg>`;
 
@@ -224,8 +244,11 @@ export function weaponIcon(
     radial(shadow, [[0, '#000', 0.55], [1, '#000', 0]]) + `</defs>` +
     // тень на «полу»
     `<ellipse cx="50" cy="37" rx="42" ry="3" fill="url(#${shadow})"/>` +
-    // толщина: тот же силуэт, сдвинутый вниз
-    `<g transform="translate(.8 1.4)" fill="#05040a" opacity=".65"><path d="${dark}"/><path d="${body}"/></g>` +
+    // лёгкая перспектива и объёмная боковая грань из нескольких слоёв
+    `<g transform="matrix(.96 -.028 .045 .95 1.1 2.2)">` +
+    [5, 4, 3, 2, 1].map((i) => `<g transform="translate(${i * 0.36} ${i * 0.48})"><path d="${dark}" fill="#0a0912"/>` +
+      `<path d="${body}" fill="${fill}"/><path d="${body}" fill="#000" opacity="${0.4 + i * 0.09}"/></g>`).join('') +
+    (glow ? `<path d="${body}" fill="none" stroke="${glow}" stroke-width="2.4" stroke-opacity=".4"/>` : '') +
     `<path d="${dark}" fill="url(#${metal})" stroke="#a59dc4" stroke-width=".45" fill-rule="evenodd"/>` +
     `<path d="${body}" fill="${fill}"/>` +
     `<path d="${body}" fill="url(#${shade})"/>` +
@@ -233,12 +256,16 @@ export function weaponIcon(
     // фаски: светлая сверху, тёмная снизу
     `<path d="${body}" transform="translate(0 1)" stroke="#fff" stroke-opacity=".7" stroke-width=".9"/>` +
     `<path d="${body}" transform="translate(0 -1.1)" stroke="#000" stroke-opacity=".55" stroke-width="1.4"/>` +
+    `<path d="M0 14.6H100M0 18.3H100M0 25.4H100" stroke="#fff" stroke-opacity=".13" stroke-width=".35"/>` +
     `<rect width="100" height="40" fill="url(#${shine})"/>` + details.clipped + `</g>` +
     `<path d="${body}" fill="none" stroke="#000a" stroke-width=".7"/>` +
     `<path d="${accent}" fill="${glow ?? colors[1]}" stroke="#0007" stroke-width=".4"/>` +
     `<path d="${accent}" fill="url(#${shade})" opacity=".7"/>` +
+    `<path d="${EXTRA[weapon]}" transform="translate(.3 .5)" fill="none" stroke="#fff" stroke-opacity=".4" stroke-width=".5" stroke-linecap="round"/>` +
+    `<path d="${EXTRA[weapon]}" fill="none" stroke="#000" stroke-opacity=".7" stroke-width=".7" stroke-linecap="round"/>` +
     details.top +
-    (melee ? `<path d="M86 17.5l1 2.5 2.5 1-2.5 1-1 2.5-1-2.5-2.5-1 2.5-1Z" fill="#fff" opacity=".85" clip-path="url(#${clip})"/>` : ''),
+    (melee ? `<path d="M86 17.5l1 2.5 2.5 1-2.5 1-1 2.5-1-2.5-2.5-1 2.5-1Z" fill="#fff" opacity=".85" clip-path="url(#${clip})"/>` : '') +
+    `</g>`,
   );
 }
 
@@ -903,27 +930,58 @@ export class UI {
   }
 
   // ---------- содержимое кейса ----------
+  private readonly reel = document.querySelector<HTMLElement>('#roulette .reel')!;
+  private reelCase = '';
+  private drop: [string, string] = ['', ''];
+
   private openContents(caseId: string): void {
-    this.caseView = caseId;
+    if (!this.spinning) this.caseView = caseId;
     this.caseModal.hidden = false;
     this.renderContents();
   }
 
   private renderContents(): void {
     const def = CASES.find((c) => c.id === this.caseView);
-    if (!def) return;
+    // во время прокрутки экран не перестраиваем, иначе анимация оборвётся
+    if (!def || this.spinning) return;
     const owned = this.eco.ownedCount(def.id);
+    const groups = caseContents(def.id);
+    const skins = groups.flatMap((g) => g.skins);
+    const scroll = this.caseModal.firstElementChild?.scrollTop ?? 0;
+    const fresh = this.reelCase !== def.id;
+    if (fresh) this.drop = ['', ''];
+    const [won, color] = this.drop;
     this.caseModal.innerHTML =
-      `<div class="box wide"><h2>${def.name}</h2><p>В инвентаре: ${owned}</p>` +
-      caseContents(def.id).map((g) =>
-        `<h3 style="color:${RARITY_COLORS[g.rarity]}">${g.rarity} — ${g.chance.toFixed(2)}%</h3>` +
-        `<div class="grid" style="width:100%">${g.skins.map((s) => card(s, '')).join('')}</div>`,
-      ).join('') +
+      `<div class="box case-screen">` +
+      `<header class="case-head"><button class="case-back" data-close aria-label="Назад">&lt;</button>` +
+      `${caseIcon(def)}<h2>${def.name}</h2>` +
+      `<p class="case-drop" style="--r:${color}" ${won ? '' : 'hidden'}>${won}</p></header>` +
+      `<section class="case-stage"><div class="case-slot"></div>` +
       (owned
-        ? `<button data-act="open" data-id="${def.id}">Открыть</button>` +
+        ? `<button class="case-main" data-act="open" data-id="${def.id}">ОТКРЫТЬ</button>` +
+          `<small>В инвентаре: ${owned}</small>` +
           `<button data-act="sell-case" data-id="${def.id}">Продать за ${this.eco.caseSellValue(def.id)} G</button>`
-        : `<button data-act="buy-case" data-id="${def.id}" ${this.eco.canBuyCase(def.id) ? '' : 'disabled'}>Купить за ${def.price} ${currencyName(def)}</button>`) +
-      `<button data-close>Закрыть</button></div>`;
+        : `<button class="case-main" data-act="buy-case" data-id="${def.id}" ${this.eco.canBuyCase(def.id) ? '' : 'disabled'}>` +
+          `КУПИТЬ за ${def.price} ${currencyName(def)}</button>`) +
+      `</section><h3>Открыв этот набор, вы получите один из предметов` +
+      `${skins.some((s) => canStatTrak(s)) ? ' с возможными категориями: <em>ST</em>' : ''}</h3>` +
+      `<p class="case-odds">${groups.map((g) => `<span style="color:${RARITY_COLORS[g.rarity]}">${g.rarity} ${g.chance.toFixed(2)}%</span>`).join('')}</p>` +
+      `<div class="grid case-grid">${skins.map((s) => card(s, '')).join('')}</div></div>`;
+    this.caseModal.querySelector('.case-slot')!.replaceWith(this.reel);
+    if (fresh && skins.length) {
+      this.reelCase = def.id;
+      const el = $('strip');
+      el.style.transition = 'none';
+      el.style.transform = 'translateX(0)';
+      el.innerHTML = Array.from({ length: 14 }, (_, i) => this.reelItem(skins[(i * 5) % skins.length])).join('');
+    } else {
+      this.caseModal.firstElementChild!.scrollTop = scroll;
+    }
+  }
+
+  private reelItem(s: Skin, extra = '', pattern?: number): string {
+    return `<div class="item" data-rarity="${s.rarity}" style="--r:${RARITY_COLORS[s.rarity]}">` +
+      `${extra}${itemArt(s, pattern)}<span>${s.name}</span></div>`;
   }
 
   // ---------- брелки ----------
@@ -1278,40 +1336,41 @@ export class UI {
   // ---------- рулетка ----------
   private openCase(id: string): void {
     if (this.spinning) return;
+    this.openContents(id);
     const result = this.eco.openOwnedCase(id);
     if (result) this.spin(result);
   }
 
   private spin({ strip, winIndex, skin, item }: CaseResult): void {
+    this.renderContents();
     this.spinning = true;
     const el = $('strip');
-    const close = $<HTMLButtonElement>('roulette-close');
-    const label = $('drop-name');
-    close.disabled = true;
-    label.textContent = '';
+    const label = this.caseModal.querySelector<HTMLElement>('.case-drop')!;
+    const buttons = this.caseModal.querySelectorAll<HTMLButtonElement>('.case-stage button');
+    buttons.forEach((b) => (b.disabled = true));
+    label.hidden = true;
+    this.caseModal.firstElementChild!.scrollTop = 0;
     el.style.transition = 'none';
     el.style.transform = 'translateX(0)';
     el.innerHTML = strip
-      .map((s, i) => `<div class="item" data-rarity="${s.rarity}" style="--r:${RARITY_COLORS[s.rarity]}">` +
-        `${i === winIndex && item.stattrak && canStatTrak(s) ? ST_BADGE : ''}` +
-        `${itemArt(s, i === winIndex ? item.pattern : undefined)}<span>${s.name}</span></div>`)
+      .map((s, i) => this.reelItem(s, i === winIndex && item.stattrak && canStatTrak(s) ? ST_BADGE : '',
+        i === winIndex ? item.pattern : undefined))
       .join('');
-    $('roulette').hidden = false;
 
     void el.offsetWidth;
     el.style.transition = '';
-    const jitter = (Math.random() - 0.5) * 80;
-    el.style.transform = `translateX(${el.parentElement!.clientWidth / 2 - (winIndex * 114 + 55 + jitter)}px)`;
+    const jitter = (Math.random() - 0.5) * 110;
+    el.style.transform = `translateX(${el.parentElement!.clientWidth / 2 - (winIndex * 156 + 75 + jitter)}px)`;
 
     window.setTimeout(() => {
       this.spinning = false;
-      close.disabled = false;
       const pattern = item.pattern === undefined ? '' : `, паттерн ${formatPattern(item.pattern)}`;
       const st = item.stattrak && canStatTrak(skin) ? 'ST ' : '';
-      label.textContent = skin.caseId || skin.charmId
+      this.drop = [skin.caseId || skin.charmId
         ? `${skin.name}: добавлен в инвентарь`
-        : `${st}${skinTitle(skin)} (${skin.rarity}${pattern})`;
-      label.style.color = RARITY_COLORS[skin.rarity];
+        : `${st}${skinTitle(skin)} (${skin.rarity}${pattern})`, RARITY_COLORS[skin.rarity]];
+      // если открыт другой кейс, его подменит выбранный при следующем открытии
+      this.renderContents();
     }, 5100);
   }
 
