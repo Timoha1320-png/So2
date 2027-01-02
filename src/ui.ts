@@ -691,23 +691,24 @@ function morph(from: Element, to: Element): void {
   });
   old.slice(next.length).forEach((node) => node.remove());
 }
+const CASUAL_NAME = 'Обезвреживание';
+
+/** 6 карточек: обычный режим с бомбой на старом месте, рейтинговый 5×5 последним */
+function modeCards(): (ModeDef & { casual?: boolean })[] {
+  const ranked = MODES.find((m) => m.id === 'defuse')!;
+  const hints: Partial<Record<GameMode, string>> = { duel: '1 на 1 с ботом вашего уровня', allies: '2×2 с бомбой, ELO' };
+  return [
+    ...MODES.map((m) => (m.id === 'defuse'
+      ? { ...m, name: CASUAL_NAME, hint: '5×5, бомба, без ELO', casual: true }
+      : { ...m, name: m.id === 'allies' ? 'Союзники 2×2' : m.name, hint: hints[m.id] ?? m.hint })),
+    { ...ranked, hint: '5×5, бомба, до 5 побед, ELO' },
+  ];
+}
+
 /** круглый значок уровня FACEIT: кольцо заполняется вместе с уровнем */
 const faceitBadge = (level: number, color: string, size = 34): string =>
   `<span class="fc-badge" style="--c:${color};--p:${level * 10}%;width:${size}px;height:${size}px;font-size:${Math.round(size * 0.44)}px" ` +
   `title="FACEIT ${level} lvl" aria-label="FACEIT ${level} lvl">${level}</span>`;
-
-const FACEIT_CSS = `
-.fc-badge { display: inline-grid; place-items: center; flex: none; border-radius: 50%; font-weight: 900; color: var(--c); vertical-align: middle;
-  background: radial-gradient(closest-side, #12131c 72%, transparent 74%), conic-gradient(var(--c) var(--p), #ffffff22 0); box-shadow: 0 0 8px var(--c); }
-.fc-card { display: flex; align-items: center; gap: 10px; margin: 8px 0; text-align: left; }
-.fc-card > div { flex: 1; }
-.fc-bar { height: 8px; margin: 4px 0; border-radius: 4px; background: #ffffff22; overflow: hidden; }
-.fc-bar b { display: block; height: 100%; }
-.mode-card .fc-mode { display: flex; justify-content: center; align-items: center; gap: 6px; font-size: 11px; }
-.bp-quests { scroll-behavior: smooth; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
-.bp-quests button { touch-action: manipulation; }
-#scoreboard .fc-badge { margin-right: 4px; box-shadow: none; }
-`;
 
 function patch(host: Element, html: string): void {
   const next = host.cloneNode(false) as Element;
@@ -800,6 +801,11 @@ const FALLBACK_SPOTS: Record<HudButtonId, [number, number]> = {
   'btn-jump': [0.79, 0.86], 'btn-reload': [0.79, 0.64], 'btn-knife': [0.36, 0.88], 'btn-inspect': [0.64, 0.88],
   'btn-use': [0.68, 0.72], 'btn-buy': [0.42, 0.65],
 };
+// кнопка приседа: добавляем в список раскладки до загрузки сохранения, чтобы редактор и сейв её знали
+const CROUCH = 'btn-crouch' as HudButtonId;
+(HUD_BUTTONS as Record<string, string>)[CROUCH] = 'Присед';
+FALLBACK_SPOTS[CROUCH] = [0.87, 0.9];
+
 const LAYOUT_PROPS = ['left', 'top', 'right', 'bottom', 'transform'] as const;
 
 function modal(id: string): HTMLDivElement {
@@ -869,9 +875,7 @@ export class UI {
     if (banner) banner.textContent = PASS_NAME;
     this.bindMatchMenu();
     this.bindScoreboard();
-    const style = document.createElement('style');
-    style.textContent = FACEIT_CSS;
-    document.head.appendChild(style);
+    this.bindCrouch();
     this.bindBuyButton();
     this.bindTabs();
     this.bindActions();
@@ -940,7 +944,7 @@ export class UI {
     const players = this.roster();
     const { level, color } = this.eco.rank();
     // боты играют на уровне игрока, поэтому значок у всех один
-    const badge = RANKED_MODES.includes(this.mode) ? faceitBadge(level, color, 18) : '';
+    const badge = RANKED_MODES.includes(this.mode) && !this.casual ? faceitBadge(level, color, 18) : '';
     const team = (side: Side) =>
       `<table style="--side:${SIDES[side].color}"><caption>${side}</caption>` +
       `<thead><tr><th>Игрок</th><th>K</th><th>D</th><th>Статус</th></tr></thead><tbody>` +
@@ -1065,14 +1069,34 @@ export class UI {
   }
 
   // ---------- окна ----------
+  /** сидит ли игрок; об изменениях сообщает событие so2-crouch */
+  crouching = false;
+
+  private setCrouch(on: boolean): void {
+    if (this.crouching === on) return;
+    this.crouching = on;
+    const button = $('btn-crouch');
+    button.classList.toggle('on', on);
+    button.setAttribute('aria-pressed', String(on));
+    window.dispatchEvent(new CustomEvent('so2-crouch', { detail: on }));
+  }
+
+  private bindCrouch(): void {
+    onPress($('btn-crouch'), () => this.setCrouch(!this.crouching));
+  }
+
+  /** выбран обычный режим с бомбой: без ELO */
+  private casual = false;
+
   private bindModals(): void {
     this.modeScreen.innerHTML =
       `<div class="box wide"><h2>Выберите режим</h2><div class="mode-grid">` +
-      MODES.map((m) => `<button class="mode-card" data-mode-id="${m.id}">${modeArt(m)}<b>${m.name}</b><small>${m.hint}</small>` +
-        `${RANKED_MODES.includes(m.id) ? '<span class="fc-mode"></span>' : ''}</button>`).join('') +
+      modeCards().map((m) => `<button class="mode-card" data-mode-id="${m.id}" ${m.casual ? 'data-casual' : ''}>${modeArt(m)}<b>${m.name}</b><small>${m.hint}</small>` +
+        `${RANKED_MODES.includes(m.id) && !m.casual ? '<span class="fc-mode"></span>' : ''}</button>`).join('') +
       `</div><button data-close>Назад</button></div>`;
     const paintRanks = (): void => {
       const { elo, level, color } = this.eco.rank();
+      $('lobby-faceit').innerHTML = faceitBadge(level, color, 30);
       this.modeScreen.querySelectorAll('.fc-mode').forEach((el) => {
         el.innerHTML = `${faceitBadge(level, color, 26)}<span>${elo} ELO</span>`;
       });
@@ -1084,7 +1108,9 @@ export class UI {
       const pick = target.closest<HTMLElement>('[data-mode-id]');
       if (pick) {
         this.mode = pick.dataset.modeId as GameMode;
-        $('mode-name').textContent = MODES.find((m) => m.id === this.mode)!.name;
+        this.casual = pick.hasAttribute('data-casual');
+        // по этой подписи economy.ts решает, начислять ли ELO
+        $('mode-name').textContent = this.casual ? CASUAL_NAME : MODES.find((m) => m.id === this.mode)!.name;
       }
       if (pick || target.closest('[data-close]')) this.modeScreen.hidden = true;
     });
@@ -1157,7 +1183,8 @@ export class UI {
 
   // ---------- выбор стороны ----------
   private openSideScreen(): void {
-    const mode = MODES.find((m) => m.id === this.mode)!;
+    const found = MODES.find((m) => m.id === this.mode)!;
+    const mode = this.casual ? { ...found, name: CASUAL_NAME } : found;
     const bombs = this.mode === 'defuse' || this.mode === 'allies';
     this.sideScreen.innerHTML =
       `<div class="box wide"><h2>ВЫБЕРИТЕ КОМАНДУ</h2><p>${mode.name}: ${mode.hint}</p><div class="side-grid">` +
@@ -1938,6 +1965,7 @@ export class UI {
 
   // ---------- матч ----------
   showMatch(): void {
+    this.setCrouch(false);
     $('lobby').hidden = true;
     $('hud').hidden = false;
     $('hud').dataset.side = this.eco.data.side;
@@ -2156,6 +2184,7 @@ export class UI {
     set('ammo', melee ? '∞' : String(h.ammo));
     set('reserve', melee ? '∞' : String(h.reserve));
     set('weapon-name', WEAPONS[h.weapon].name);
+    if (h.hp <= 0) this.setCrouch(false);
     set('score-a', String(h.scoreA));
     set('score-b', String(h.scoreB));
     set('timer', `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`);
