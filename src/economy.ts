@@ -2,12 +2,13 @@ import {
   CHARMS, CRAFT_COST, CROSSHAIR_COLORS, DISMANTLE_YIELD, FRAGMENT_PRICES, GLOVE_NAMES, GRENADES, HUD_BUTTONS, LAYOUT_SCALE,
   MARKET_RULES, MAX_STICKER_SLOTS, RARITIES, RARITY_COLORS, WEAPONS, emptyStats,
   AVATARS, FRAMES, NICKNAME_MAX, SEASONS,
+  ELO_LOSS, ELO_MIN, ELO_START, ELO_WIN, MODES, RANKED_MODES, faceitColor, faceitLevel,
 } from './types';
 import type {
   ButtonLayout, CaseDef, CaseResult, CharmId, Crosshair, Currency, GloveModel, GrenadeId, Headgear, HudButtonId, HudLayout,
   Item, ItemKind, KnifeId, LevelInfo, MarketLot, MarketState, PassStatus, PatternStyle, PlayerStats, PromoResult, Quality,
   Rarity, Reward, SaveData, Settings, Side, Skin, WeaponId,
-  AvatarId, FrameId, PlayerProfile, SeasonId, SeasonProgress,
+  AvatarId, FrameId, PlayerProfile, SeasonId, SeasonProgress, GameMode,
 } from './types';
 
 const KEY = 'barkhan-save-v1'; // ключ не меняем, чтобы не потерять прогресс
@@ -1072,16 +1073,25 @@ let viewSeason: SeasonId = 1;
 /** награды просматриваемого сезона */
 export const passRewards = (track: PassTrack): PassItem[] => SEASON_REWARDS[viewSeason][track];
 
-// ---------- ежедневные задания ----------
-export type QuestId = 'kills' | 'headshots' | 'wins' | 'matches' | 'knife';
-export const QUESTS: { id: QuestId; title: string; goal: number; xp: number }[] = [
-  { id: 'kills', title: 'Сделать 15 убийств', goal: 15, xp: 600 },
-  { id: 'headshots', title: 'Убить 5 противников в голову', goal: 5, xp: 500 },
-  { id: 'wins', title: 'Победить в 2 матчах', goal: 2, xp: 700 },
-  { id: 'matches', title: 'Сыграть 3 матча', goal: 3, xp: 400 },
-  { id: 'knife', title: 'Убить 3 противников ножом', goal: 3, xp: 500 },
+// ---------- ежедневные и недельные задания ----------
+export type QuestId = 'kills' | 'headshots' | 'rifle' | 'sniper' | 'pistol' | 'knife' | 'plant' | 'matches' | 'defuse' | 'duelWins' | 'alliesWins' | 'compWins' | 'damage' | 'weekKills';
+export const QUESTS: { id: QuestId; period: 'day' | 'week'; title: string; goal: number; xp: number }[] = [
+  { id: 'kills', period: 'day', title: 'День: Сделать 15 убийств', goal: 15, xp: 600 },
+  { id: 'headshots', period: 'day', title: 'День: Убить 5 противников в голову', goal: 5, xp: 600 },
+  { id: 'rifle', period: 'day', title: 'День: 10 убийств из штурмовых винтовок', goal: 10, xp: 700 },
+  { id: 'sniper', period: 'day', title: 'День: 5 убийств из снайперских винтовок', goal: 5, xp: 700 },
+  { id: 'pistol', period: 'day', title: 'День: 7 убийств из пистолетов', goal: 7, xp: 600 },
+  { id: 'knife', period: 'day', title: 'День: 2 убийства ножом', goal: 2, xp: 700 },
+  { id: 'plant', period: 'day', title: 'День: Установить бомбу 2 раза', goal: 2, xp: 500 },
+  { id: 'matches', period: 'day', title: 'День: Сыграть 3 матча', goal: 3, xp: 500 },
+  { id: 'defuse', period: 'week', title: 'Неделя: Разминировать бомбу 5 раз', goal: 5, xp: 1200 },
+  { id: 'duelWins', period: 'week', title: 'Неделя: 5 побед в Дуэли 1×1', goal: 5, xp: 1200 },
+  { id: 'alliesWins', period: 'week', title: 'Неделя: 5 побед в Союзниках 2×2', goal: 5, xp: 1300 },
+  { id: 'compWins', period: 'week', title: 'Неделя: 5 побед в Соревновательном 5×5', goal: 5, xp: 1500 },
+  { id: 'damage', period: 'week', title: 'Неделя: Нанести 7500 урона', goal: 7500, xp: 1400 },
+  { id: 'weekKills', period: 'week', title: 'Неделя: Сделать 100 убийств', goal: 100, xp: 1500 },
 ];
-export interface QuestLog { day: string; progress: Partial<Record<QuestId, number>>; claimed: QuestId[] }
+export interface QuestLog { day: string; week: string; progress: Partial<Record<QuestId, number>>; claimed: QuestId[] }
 
 // ---------- наборы ----------
 export interface Bundle {
@@ -1208,6 +1218,8 @@ const PROFILE_CSS = `
 .bp-seasons { display: flex; gap: 4px; }
 .bp-head .bp-seasons button { border-bottom: 3px solid transparent; }
 .bp-head .bp-seasons button.active { border-color: var(--s); color: var(--s); }
+.faceit { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; border: 2px solid var(--c); color: var(--c); background: #111; font-size: 11px; }
+.rank-line { display: block; font-size: 11px; }
 `;
 
 // ---------- сохранение ----------
@@ -1221,7 +1233,13 @@ const defaultSettings = (): Settings => ({
 });
 
 const today = (): string => new Date().toDateString();
-const emptyQuests = (): QuestLog => ({ day: today(), progress: {}, claimed: [] });
+/** понедельник текущей недели */
+const thisWeek = (): string => {
+  const d = new Date();
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  return d.toDateString();
+};
+const emptyQuests = (): QuestLog => ({ day: today(), week: thisWeek(), progress: {}, claimed: [] });
 
 const noFragments = (): Record<Rarity, number> =>
   ({ Common: 0, Uncommon: 0, Rare: 0, Epic: 0, Legendary: 0, Arcane: 0, Nameless: 0 });
@@ -1245,7 +1263,7 @@ const fresh = (): PassSave => ensureStarter<PassSave>({
   startClaimed: false, pendingSilver: 0, pendingGold: 0,
   xp: 0, passClaimed: [], cases: {}, lastDaily: '', settings: defaultSettings(),
   promoUsed: [], levelClaimed: [], charms: {}, fragments: noFragments(), pendingFragments: {},
-  stats: emptyStats(),
+  stats: emptyStats(), elo: ELO_START,
   goldPass: false, goldClaimed: [], quests: emptyQuests(),
   seasons: SEASONS.map(emptySeason), passSeason: 1, seasonSeen: 1,
 });
@@ -1254,9 +1272,11 @@ const num = (v: unknown): number =>
   typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0;
 
 function cleanQuests(q: Partial<QuestLog> | undefined): QuestLog {
-  if (!q || q.day !== today()) return emptyQuests();
   const log = emptyQuests();
-  for (const { id } of QUESTS) {
+  if (!q) return log;
+  for (const { id, period } of QUESTS) {
+    // дневные живут до полуночи, недельные — до понедельника
+    if (period === 'day' ? q.day !== log.day : q.week !== log.week) continue;
     log.progress[id] = num(q.progress?.[id]);
     if (q.claimed?.includes(id)) log.claimed.push(id);
   }
@@ -1416,6 +1436,7 @@ function load(): PassSave {
       fragments,
       pendingFragments,
       stats: cleanStats(d.stats),
+      elo: Math.max(ELO_MIN, num(d.elo) || ELO_START),
       goldPass: seasons[0].goldPass,
       goldClaimed: seasons[0].gold,
       seasons,
@@ -1450,6 +1471,49 @@ export class Economy {
     decorateMarket();
     this.syncSeason();
     this.mountProfile();
+    this.watchBomb();
+  }
+
+  /** main.ts не сообщает о бомбе, поэтому читаем игровые уведомления: прогресс виден только самому игроку */
+  private watchBomb(): void {
+    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
+    const notice = document.getElementById('notice');
+    if (!notice) return;
+    let action: 'plant' | 'defuse' | '' = '';
+    let seen = 0;
+    new MutationObserver(() => {
+      const text = notice.textContent ?? '';
+      if (!text) return;
+      if (/^(Установка|Разминирование) \d+%/.test(text)) {
+        action = text.startsWith('Установка') ? 'plant' : 'defuse';
+        seen = Date.now();
+        return;
+      }
+      const done = action === 'plant' ? text.startsWith('Бомба установлена')
+        : action === 'defuse' && text.startsWith('Бомба обезврежена');
+      if (action && done && Date.now() - seen < 600) {
+        this.bumpQuest(action);
+        this.save();
+      }
+      action = '';
+    }).observe(notice, { childList: true, characterData: true, subtree: true });
+  }
+
+  /** режим матча берём из подписи выбранного режима в лобби */
+  private currentMode(): GameMode | undefined {
+    if (typeof document === 'undefined') return undefined;
+    const name = document.getElementById('mode-name')?.textContent;
+    return MODES.find((m) => m.name === name)?.id;
+  }
+
+  rank(): { elo: number; level: number; color: string } {
+    const level = faceitLevel(this.data.elo);
+    return { elo: this.data.elo, level, color: faceitColor(level) };
+  }
+
+  private rankBadge(): string {
+    const { elo, level, color } = this.rank();
+    return `<b class="faceit" style="--c:${color}" title="FACEIT ${level} lvl">${level}</b> ${elo} ELO`;
   }
 
   onChange(fn: () => void): void {
@@ -1518,7 +1582,11 @@ export class Economy {
     if (won) stats.wins++;
     else stats.losses++;
     this.bumpQuest('matches');
-    if (won) this.bumpQuest('wins');
+    const mode = this.currentMode();
+    if (mode && RANKED_MODES.includes(mode)) {
+      this.data.elo = Math.max(ELO_MIN, this.data.elo + (won ? ELO_WIN : -ELO_LOSS));
+      if (won) this.bumpQuest(mode === 'duel' ? 'duelWins' : mode === 'allies' ? 'alliesWins' : 'compWins');
+    }
     this.data.xp += num(kills) * 50 + (won ? 200 : 100);
     this.data.pendingSilver += num(kills) * 20 + (won ? 300 : 100);
     this.data.pendingGold += won ? 10 : 0;
@@ -1706,22 +1774,38 @@ export class Economy {
   }
 
   // ---------- задания ----------
-  /** в новый день задания обнуляются */
+  /** дневные задания обнуляются в полночь, недельные — в понедельник */
   quests(): QuestLog {
-    if (this.data.quests.day !== today()) this.data.quests = emptyQuests();
+    const q = this.data.quests;
+    if (q.day !== today() || q.week !== thisWeek()) this.data.quests = cleanQuests(q);
     return this.data.quests;
   }
 
-  private bumpQuest(id: QuestId): void {
+  /** выполненное задание сразу приносит XP */
+  private bumpQuest(id: QuestId, amount = 1): void {
+    const quest = QUESTS.find((q) => q.id === id)!;
     const log = this.quests();
-    log.progress[id] = (log.progress[id] ?? 0) + 1;
+    log.progress[id] = Math.min(quest.goal, (log.progress[id] ?? 0) + amount);
+    if (log.progress[id]! >= quest.goal && !log.claimed.includes(id)) {
+      log.claimed.push(id);
+      this.data.xp += quest.xp;
+    }
+  }
+
+  questDamage(amount: number): void {
+    this.bumpQuest('damage', num(amount));
   }
 
   /** убийство игрока в матче; без onChange, чтобы не перерисовывать лобби в бою */
   questKill(weapon: WeaponId, headshot: boolean): void {
     this.bumpQuest('kills');
+    this.bumpQuest('weekKills');
     if (headshot) this.bumpQuest('headshots');
-    if (WEAPONS[weapon].melee) this.bumpQuest('knife');
+    const { slot, melee } = WEAPONS[weapon];
+    if (melee) this.bumpQuest('knife');
+    else if (slot === 'rifle' || slot === 'sniper' || slot === 'pistol') this.bumpQuest(slot);
+    // точный урон игра не передаёт: убийство считается за 100
+    this.questDamage(100);
     this.save();
   }
 
@@ -2104,6 +2188,9 @@ export class Economy {
     const idLine = document.createElement('small');
     idLine.className = 'player-id';
     nickname?.after(idLine);
+    const rankLine = document.createElement('small');
+    rankLine.className = 'rank-line';
+    idLine.after(rankLine);
 
     const modal = document.createElement('div');
     modal.id = 'profile-modal';
@@ -2148,6 +2235,8 @@ export class Economy {
     if (nickname) nickname.textContent = this.profile.nickname;
     const idLine = document.querySelector('.player-id');
     if (idLine) idLine.textContent = `ID ${this.profile.id} ✎`;
+    const rankLine = document.querySelector('.rank-line');
+    if (rankLine) rankLine.innerHTML = this.rankBadge();
 
     const modal = document.getElementById('profile-modal');
     if (!modal || modal.hidden) return;
@@ -2158,7 +2247,7 @@ export class Economy {
       `<button data-frame="${f.id}" class="${f.id === frame ? 'active' : ''}" ${this.frameUnlocked(f.id) ? '' : 'disabled'}>` +
       `<span class="pf-face frame-${f.id}">${this.avatarArt()}</span>${f.name}<small>ур. ${f.level}</small></button>`).join('');
     const scroll = modal.firstElementChild?.scrollTop ?? 0;
-    modal.innerHTML = `<div class="box"><h2>Профиль</h2><p>ID ${this.profile.id} · уровень ${this.levelInfo().level}</p>` +
+    modal.innerHTML = `<div class="box"><h2>Профиль</h2><p>ID ${this.profile.id} · уровень ${this.levelInfo().level}</p><p>${this.rankBadge()}</p>` +
       `<input maxlength="${NICKNAME_MAX}" aria-label="Никнейм" placeholder="Player">` +
       `<h3>Аватарка</h3><div class="pf-grid">${avatars}</div>` +
       `<h3>Рамка</h3><div class="pf-grid frames">${frames}</div><button data-close>Готово</button></div>`;
