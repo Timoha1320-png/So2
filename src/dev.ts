@@ -1,7 +1,5 @@
 // Меню разработчика: 5 быстрых нажатий на аватар в лобби -> ключ -> создание промокодов.
 // Сам ключ в коде не хранится: здесь только зашифрованная им подпись.
-import * as THREE from 'three';
-import type { Bot } from './bots';
 import { CASES, SKINS, canStatTrak, getSkin, makeShareCode, priceDeltaOf, rewardLabel, saveCustomPromo, skinTitle } from './economy';
 import type { Economy } from './economy';
 import { CHARMS, ELO_MIN, RARITIES, STICKER_ART } from './types';
@@ -79,6 +77,8 @@ const CSS = `
   width: 100%; font: 16px/1.4 inherit; color: #fff; background: #2a2148; border: 1px solid #ffffff33;
   border-radius: 4px; padding: 8px; }
 #dev-modal label { width: 100%; display: grid; grid-template-columns: 120px 1fr; gap: 8px; align-items: center; text-align: left; }
+#dev-modal .dev-big { width: 100%; padding: 14px; font-size: 17px; font-weight: 800; }
+#dev-modal .dev-big.on { background: #1f7a36; }
 #dev-modal textarea { height: 80px; font-size: 12px; word-break: break-all; }
 #dev-modal .dev-row { width: 100%; display: flex; gap: 8px; justify-content: space-between; align-items: center; text-align: left; }
 `;
@@ -88,6 +88,8 @@ const GAME_CSS = `
 [data-act="buy-charm"], #cases .shop-group:has([data-act="buy-charm"]) { display: none !important; }
 .card:has(> small[style*="ff8a1f"]) { outline: 2px solid #ff8a1f; box-shadow: 0 0 14px #ff8a1faa; }
 .price-delta { font-weight: 700; }
+/* кнопка DEV из прежней версии ui.ts: обычным игрокам не показываем */
+#btn-dev, [data-pause="dev"] { display: none !important; }
 `;
 
 /** дорисовывает формы новых стикеров и стрелки ▲/▼ на Рынке */
@@ -132,9 +134,9 @@ function initDecorations(): void {
 }
 
 // ---------- чит-меню (тест) ----------
-const CHEATS = 'standvibe-dev-cheats';
+const CHEATS = 'standvibe-dev-cheats-v2';
 type Cheat = 'wallhack' | 'aimbot';
-const CHEAT_NAMES: Record<Cheat, string> = { wallhack: 'Wallhack (WH)', aimbot: 'Aimbot' };
+const CHEAT_NAMES: Record<Cheat, string> = { wallhack: 'Wallhack (WH)', aimbot: 'Aimbot (Автонаводка)' };
 const cheats: Record<Cheat, boolean> = { wallhack: false, aimbot: false };
 
 function loadCheats(): void {
@@ -158,119 +160,6 @@ function toggleCheat(name: Cheat): void {
 
 const cheatLabel = (name: Cheat): string => `${CHEAT_NAMES[name]}: ${cheats[name] ? 'ВКЛ' : 'ВЫКЛ'}`;
 
-/** рамка с полупрозрачной заливкой, видимая сквозь стены */
-function buildMarker(): THREE.Group {
-  const marker = new THREE.Group();
-  marker.name = 'wh-marker';
-  const shape = new THREE.BoxGeometry(0.8, 1.85, 0.8);
-  const common = { color: 0xff2d2d, transparent: true, depthTest: false, depthWrite: false, fog: false };
-  const edges = new THREE.LineSegments(new THREE.EdgesGeometry(shape), new THREE.LineBasicMaterial(common));
-  const fill = new THREE.Mesh(shape, new THREE.MeshBasicMaterial({ ...common, opacity: 0.18 }));
-  for (const part of [edges, fill]) {
-    part.renderOrder = 999;
-    part.raycast = () => {}; // пули и прицел проходят сквозь рамку
-    marker.add(part);
-  }
-  marker.position.y = 0.925;
-  return marker;
-}
-
-/**
- * main.ts не отдаёт наружу ни ботов, ни камеру, поэтому подключаемся к three.js:
- * перед кадром берём сцену и камеру, а луч выстрела доворачиваем на цель.
- */
-function initCheats(): void {
-  loadCheats();
-  const probe = new THREE.Raycaster();
-  let gameScene: THREE.Scene | null = null;
-  let gameCamera: THREE.PerspectiveCamera | null = null;
-  let lastShot = -1000;
-
-  const inMatch = (): boolean => document.getElementById('hud')?.hidden === false;
-  // игрок всегда в команде ally (см. main.ts)
-  const enemies = (scene: THREE.Scene): Bot[] => scene.children
-    .map((o) => o.userData.bot as Bot | undefined)
-    .filter((b): b is Bot => !!b && b.team === 'enemy');
-
-  /** всё непрозрачное, кроме ботов: для проверки, виден ли враг */
-  const obstacles = (scene: THREE.Scene): THREE.Object3D[] => {
-    const list: THREE.Object3D[] = [];
-    const collect = (o: THREE.Object3D): void => {
-      if (!o.visible || o.userData.bot) return;
-      const mesh = o as THREE.Mesh;
-      if (mesh.isMesh && !(mesh.material as THREE.Material).transparent) list.push(mesh);
-      o.children.forEach(collect);
-    };
-    scene.children.forEach(collect);
-    return list;
-  };
-
-  /** голова ближайшего врага, которого не закрывает стена */
-  function findTarget(scene: THREE.Scene, camera: THREE.Camera): THREE.Vector3 | null {
-    const from = camera.position;
-    const targets = enemies(scene).filter((b) => b.alive)
-      .sort((a, b) => a.pos.distanceToSquared(from) - b.pos.distanceToSquared(from));
-    if (!targets.length) return null;
-    const walls = obstacles(scene);
-    for (const bot of targets) {
-      let head: THREE.Object3D | null = null;
-      bot.mesh.updateMatrixWorld(true);
-      bot.mesh.traverse((o) => { if (!head && o.userData.head) head = o; });
-      const point = head
-        ? new THREE.Box3().setFromObject(head).getCenter(new THREE.Vector3())
-        : bot.pos.clone().setY(bot.pos.y + 1.5);
-      const dir = point.clone().sub(from);
-      const distance = dir.length();
-      probe.set(from, dir.normalize());
-      probe.far = Math.max(0, distance - 0.3);
-      if (!probe.intersectObjects(walls, false).length) return point;
-    }
-    return null;
-  }
-
-  function aimAt(camera: THREE.Camera, point: THREE.Vector3): void {
-    const d = point.clone().sub(camera.position);
-    camera.rotation.set(Math.atan2(d.y, Math.hypot(d.x, d.z)), Math.atan2(-d.x, -d.z), 0, 'YXZ');
-    camera.updateMatrixWorld();
-  }
-
-  THREE.Scene.prototype.onBeforeRender = function (this: THREE.Scene, _renderer, _scene, camera) {
-    const bots = enemies(this);
-    if (!bots.length) return;
-    gameScene = this;
-    gameCamera = camera as THREE.PerspectiveCamera;
-    const playing = inMatch();
-
-    for (const bot of bots) {
-      let marker = bot.mesh.getObjectByName('wh-marker');
-      const show = cheats.wallhack && playing && bot.alive;
-      if (!marker) {
-        if (!show) continue;
-        marker = buildMarker();
-        bot.mesh.add(marker);
-        marker.updateMatrixWorld(true);
-      }
-      marker.visible = show;
-    }
-
-    // прицел держится на цели во время прицеливания и сразу после выстрела
-    const aiming = gameCamera.fov < 74;
-    if (!cheats.aimbot || !playing || !(aiming || performance.now() - lastShot < 250)) return;
-    const point = findTarget(this, camera);
-    if (point) aimAt(camera, point);
-  };
-
-  const setFromCamera = THREE.Raycaster.prototype.setFromCamera;
-  THREE.Raycaster.prototype.setFromCamera = function (this: THREE.Raycaster, coords, camera) {
-    if (cheats.aimbot && camera === gameCamera && gameScene && inMatch()) {
-      lastShot = performance.now();
-      const point = findTarget(gameScene, camera);
-      if (point) aimAt(camera, point);
-    }
-    setFromCamera.call(this, coords, camera);
-  };
-}
-
 // ---------- рейтинг ----------
 const ELO_MODES: [RankedMode, string][] = [['duel', 'Дуэль 1×1'], ['allies', 'Союзники 2×2'], ['defuse', 'Соревновательный']];
 
@@ -286,7 +175,7 @@ export function initDevMenu(eco: Economy): void {
   style.textContent = CSS + GAME_CSS;
   document.head.appendChild(style);
   initDecorations();
-  initCheats();
+  loadCheats();
 
   const modal = document.createElement('div');
   modal.id = 'dev-modal';
@@ -321,31 +210,21 @@ export function initDevMenu(eco: Economy): void {
     el<HTMLElement>('dev-elo').textContent = eloText(mode);
   }
 
-  /** переключатели читов и рейтинг: доступны без ключа */
+  /** чит-меню и рейтинг: часть окна разработчика, то есть только после ключа */
   function cheatPanel(): string {
     const current = eco.data.rankedMode;
     return `<h2>Чит-меню (Тест)</h2>` +
-      (Object.keys(CHEAT_NAMES) as Cheat[])
-        .map((name) => `<button data-do="cheat" data-name="${name}">${cheatLabel(name)}</button>`).join('') +
-      `<h3>Рейтинг</h3>` +
+      (Object.keys(CHEAT_NAMES) as Cheat[]).map((name) =>
+        `<button class="dev-big${cheats[name] ? ' on' : ''}" data-do="cheat" data-name="${name}">${cheatLabel(name)}</button>`).join('') +
+      `<h2>Управление MMR / FACEIT</h2>` +
       `<label for="dev-elo-mode">Режим<select id="dev-elo-mode">${ELO_MODES.map(([id, text]) =>
         `<option value="${id}"${id === current ? ' selected' : ''}>${text}</option>`).join('')}</select></label>` +
       `<p id="dev-elo">${eloText(current)}</p>` +
-      `<button data-do="elo" data-delta="-50">-50 ELO</button>` +
       `<button data-do="elo" data-delta="-200">-200 ELO</button>` +
-      `<button data-do="elo">Сбросить до 1 lvl (${ELO_MIN} ELO)</button>` +
-      `<button data-do="elo" data-delta="100">+100 ELO</button>`;
+      `<button data-do="elo" data-delta="-50">-50 ELO</button>` +
+      `<button data-do="elo" data-delta="100">+100 ELO</button>` +
+      `<button data-do="elo">Сброс на 1 lvl (${ELO_MIN} ELO)</button>`;
   }
-
-  /** окно по кнопке DEV; промокоды и выдача предметов остаются под ключом */
-  function showCheats(): void {
-    modal.innerHTML =
-      `<div class="box">${cheatPanel()}` +
-      `<button data-do="promo">Промокоды (нужен ключ)</button>` +
-      `<button data-do="close">Закрыть</button></div>`;
-    modal.hidden = false;
-  }
-  window.addEventListener('open-dev', showCheats);
 
   function showEditor(): void {
     const codes = Object.entries(localCodes());
@@ -459,11 +338,11 @@ export function initDevMenu(eco: Economy): void {
     if (!btn) return;
     switch (btn.dataset.do) {
       case 'login': void login(); break;
-      case 'promo': if (unlocked) showEditor(); else showLogin(); break;
       case 'cheat': {
         const name = btn.dataset.name as Cheat;
         toggleCheat(name);
         btn.textContent = cheatLabel(name);
+        btn.classList.toggle('on', cheats[name]);
         break;
       }
       case 'elo': changeElo(btn.dataset.delta ? Number(btn.dataset.delta) : null); break;
