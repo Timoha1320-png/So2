@@ -184,6 +184,8 @@ export interface Skin {
   baseName?: string;
   /** стартовый предмет: нельзя продать, разобрать или купить */
   starter?: boolean;
+  /** LIMITED: выдаётся только пассом этого сезона */
+  limited?: SeasonId;
 }
 
 export interface Item {
@@ -566,4 +568,72 @@ export interface KillEvent {
   victimTeam: Team;
   weapon: WeaponId;
   flags: Partial<Record<KillFlag, boolean>>;
+}
+
+// ---------- сезоны Battle Pass ----------
+export type SeasonId = 1 | 2 | 3;
+export interface SeasonDef {
+  id: SeasonId;
+  name: string;
+  color: string;
+}
+export const SEASONS: SeasonDef[] = [
+  { id: 1, name: 'WINTER SHINE', color: '#7dd3fc' },
+  { id: 2, name: 'CYBER SYNDICATE', color: '#f0abfc' },
+  { id: 3, name: 'DRAGON EMPIRE', color: '#fbbf24' },
+];
+/** прогресс одного сезона: полученные уровни и куплен ли Gold Pass */
+export interface SeasonProgress {
+  free: number[];
+  gold: number[];
+  goldPass: boolean;
+}
+
+// ---------- профиль игрока ----------
+/** значок в поле 40×40, цвет берётся из currentColor */
+const icon = (inner: string): string =>
+  `<svg viewBox="0 0 40 40" width="78%" height="78%" fill="none" stroke="currentColor" stroke-width="2.6" ` +
+  `stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
+
+export const AVATARS = [
+  { id: 'crosshair', name: 'Прицел', color: '#3ddc97',
+    art: icon('<circle cx="20" cy="20" r="12"/><path d="M20 3v10M20 27v10M3 20h10M27 20h10"/>') },
+  { id: 'skull', name: 'Череп', color: '#e7e5e4',
+    art: icon('<path d="M8 19a12 12 0 0 1 24 0q0 6-5 8v6H13v-6q-5-2-5-8Z"/><circle cx="15" cy="19" r="2.5"/><circle cx="25" cy="19" r="2.5"/><path d="M18 33v-4M22 33v-4"/>') },
+  { id: 'helmet', name: 'Шлем', color: '#8fb0ff',
+    art: icon('<path d="M6 24a14 14 0 0 1 28 0v3H6Z"/><path d="M11 27v5l9 3 9-3v-5M20 10v8"/>') },
+  { id: 'balaclava', name: 'Балаклава', color: '#f2b84b',
+    art: icon('<path d="M9 35V18a11 11 0 0 1 22 0v17"/><path d="M12 17h16v7H12ZM16 20.500h1M23 20.500h1"/>') },
+  { id: 'knife', name: 'Клинок', color: '#67e8f9',
+    art: icon('<path d="M34 5 14 22l4 4L32 12ZM10 20l10 10M13 27l-7 7"/>') },
+  { id: 'grenade', name: 'Граната', color: '#a3e635',
+    art: icon('<circle cx="19" cy="25" r="11"/><path d="M15 14V8h9v6M24 9l7 3v9"/>') },
+  { id: 'shield', name: 'Щит', color: '#60a5fa',
+    art: icon('<path d="M20 4 33 9v10q0 11-13 17Q7 30 7 19V9Z"/><path d="m14 19 5 5 8-9"/>') },
+  { id: 'wolf', name: 'Волк', color: '#cbd5e1',
+    art: icon('<path d="M7 5l8 8h10l8-8-2 17-11 14-11-14Z"/><path d="m13 20 5 2M27 20l-5 2M18 30h4"/>') },
+  { id: 'eagle', name: 'Орёл', color: '#fbbf24',
+    art: icon('<path d="M3 12q10 0 17 10 7-10 17-10-3 11-11 13l-6 10-6-10Q6 23 3 12Z"/><path d="M20 22v-9"/>') },
+  { id: 'bolt', name: 'Молния', color: '#fde047',
+    art: icon('<path d="M23 3 9 23h10l-3 14 15-21H21Z"/>') },
+] as const;
+export type AvatarId = (typeof AVATARS)[number]['id'];
+
+export const FRAMES = [
+  { id: 'bronze', name: 'Бронзовая', level: 1 },
+  { id: 'silver', name: 'Серебряная', level: 5 },
+  { id: 'gold', name: 'Золотая', level: 10 },
+  { id: 'neon', name: 'Неоновая', level: 20 },
+  { id: 'fire', name: 'Огненная', level: 35 },
+  { id: 'nameless', name: 'Nameless', level: 50 },
+] as const;
+export type FrameId = (typeof FRAMES)[number]['id'];
+
+export const NICKNAME_MAX = 16;
+export interface PlayerProfile {
+  nickname: string;
+  /** 8 цифр, создаётся один раз */
+  id: string;
+  avatar: AvatarId;
+  frame: FrameId;
 }
