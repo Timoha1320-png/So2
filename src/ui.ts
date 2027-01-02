@@ -407,9 +407,7 @@ function itemArt(s: Skin, pattern?: number): string {
   if (s.grenade) return grenadeIcon(s.grenade, s);
   if (s.charmId) return charmIcon(s.charmId, 44);
   if (s.caseId) return caseIcon(CASES.find((c) => c.id === s.caseId)!);
-  if (s.fragment) {
-    return svg(`<path d="M46 2l18 12-6 24-20-6-4-18Z" fill="${a}" stroke="${b}" stroke-width="1.5"/><path d="M46 2l-2 20 14 16M44 22l-10-8" fill="none" stroke="${b}" opacity=".6"/>`);
-  }
+  if (s.fragment) return fragmentIcon(s.rarity);
   if (s.kind === 'gloves') {
     const { defs, fill } = skinFill(s.colors, s.style, s.glow, pattern);
     return svg(`${defs}<path d="M30 38V20L24 12l4-3 8 7V5h5v11h2V3h5v13h2V5h5v12h2V9h5v19l-6 10Z" fill="${fill}" stroke="${b}"/><path d="M34 24h22M34 29h20" stroke="${s.glow ?? b}" stroke-width="2"/>`);
@@ -420,18 +418,107 @@ function itemArt(s: Skin, pattern?: number): string {
   return stickerIcon(s);
 }
 
+/** эмблемы в квадрате 10×10 с центром в нуле */
+const EMBLEMS = [
+  'M0-5L1.5-1.5H5L2 1L3 5L0 2.5L-3 5L-2 1L-5-1.5H-1.5Z', 'M0-5L5 0L0 5L-5 0ZM0-2L-2 0L0 2L2 0Z',
+  'M-5-4L0-1L5-4L3 3L0 5L-3 3Z', 'M1-5L-4 1H-1L-2 5L4-1H1Z', 'M-5 3L-4-4L-1 0L0-5L1 0L4-4L5 3Z',
+  'M0-5C5-1 4 5 0 5S-5 1-2-2Q-1 1 0 0Q2-2 0-5Z', 'M0-5L4-3V1Q3 4 0 5Q-3 4-4 1V-3Z', 'M-5-5L0-2L5-5L2 0L5 5L0 2L-5 5L-2 0Z',
+];
+/** эмблемы по типу набора: нож, перчатка, подарок, брелок, стикер, кристалл */
+const KIND_EMBLEMS: Record<string, string> = {
+  k: 'M-5 4L-2 1L-3 0L-2-1L-1 0L5-5Q4 1 0 2L1 3L0 4L-1 3L-4 5Z',
+  g: 'M-3 5V1L-5-2L-3.5-3L-2-1V-5H-.5V-1H.5V-5H2V-1H3V-4H4.5V2L3 5Z',
+  gift: 'M-5-2H5V0H-5ZM-4 1H4V5H-4ZM0-2Q-5-6-3-2ZM0-2Q5-6 3-2Z',
+  c: 'M0-5a2.5 2.5 0 1 0 .1 0ZM-1 0H1V1.5L4 3L0 5.5L-4 3L-1 1.5Z',
+  stickers: 'M-5-5H5V1L1 5H-5ZM5 1H1V5Z',
+  fragments: 'M0-5.5L4-1L1.5 5.5L-3.5 2L-3-2.5Z',
+};
+
 export function caseIcon(def: CaseDef): string {
   const [base, trim] = def.colors;
-  const marks = def.group === 'stickers'
-    ? 'M14 30a5 5 0 1 0 .1 0M50 36a5 5 0 1 0 .1 0'
-    : def.group === 'box' ? 'M12 26V44M22 26V44M42 26V44M52 26V44' : 'M8 42L18 28L26 40M38 40L46 28L56 42';
+  const suffix = /-(k|g|c)$/.exec(def.id)?.[1];
+  const kind = def.group === 'stickers' || def.group === 'fragments' ? def.group : suffix ?? (/gift|8$/.test(def.id) ? 'gift' : '');
+  const hash = [...def.id].reduce((n, ch) => (n * 31 + ch.charCodeAt(0)) >>> 0, 7);
+  const emblem = KIND_EMBLEMS[kind] ?? EMBLEMS[hash % EMBLEMS.length];
+  const [metal, gloss, floor] = [uid('cm'), uid('cg'), uid('cf')];
+  const front = 'M4 23H48V45Q48 47 46 47H6Q4 47 4 45Z';
+  const top = 'M4 23L15 12H59L48 23Z';
+  const side = 'M48 23L59 12V35L48 47Z';
+  const face = (d: string, dark: number, light = 0) =>
+    `<path d="${d}" fill="${base}" stroke="#08060f" stroke-width=".8" stroke-linejoin="round"/>` +
+    (dark ? `<path d="${d}" fill="#000" opacity="${dark}"/>` : '') + (light ? `<path d="${d}" fill="#fff" opacity="${light}"/>` : '');
+  // косые полосы раскраски: у каждого набора свой наклон и шаг
+  const lean = (hash >> 4) % 13 - 6;
+  const stripes = Array.from({ length: 2 + (hash % 3) }, (_, i) => `M${30 + i * 4} 31l${lean} 16`).join('');
+  const corner = (x: number, y: number, dx: number, dy: number) =>
+    `<path d="M${x} ${y}h${dx * 7}l${-dx * 2} ${dy * 2.5}h${-dx * 2.5}v${dy * 3}l${-dx * 2.5} ${dy * 2}Z" fill="url(#${metal})" stroke="#08060f" stroke-width=".4"/>` +
+    `<circle cx="${x + dx * 1.6}" cy="${y + dy * 1.6}" r=".6" fill="#222533"/>`;
+  const latch = (x: number) =>
+    `<rect x="${x}" y="27.8" width="6" height="9" rx="1" fill="#000" opacity=".45"/>` +
+    `<rect x="${x}" y="27" width="6" height="8" rx="1" fill="url(#${metal})" stroke="#08060f" stroke-width=".4"/>` +
+    `<path d="M${x + 1.2} 32.5h3.6" stroke="#222533" stroke-width="1.2"/>`;
   return svg(
-    `<path d="M6 20L12 6H52L58 20Z" fill="${base}" stroke="${trim}" stroke-width="2"/>` +
-    `<rect x="4" y="20" width="56" height="28" rx="3" fill="${base}" stroke="${trim}" stroke-width="2"/>` +
-    `<path d="${marks}" fill="none" stroke="${trim}" stroke-width="2" opacity=".7"/>` +
-    `<path d="M27 24v-4a5 5 0 0 1 10 0v4" fill="none" stroke="${trim}" stroke-width="2.5"/>` +
-    `<rect x="24" y="23" width="16" height="14" rx="2" fill="${trim}"/><circle cx="32" cy="30" r="3" fill="#1c1b26"/>`,
+    `<defs>` + linear(metal, [[0, '#f4f6fb'], [0.4, '#9aa3b5'], [0.6, '#dfe4ee'], [1, '#474d5e']]) +
+    linear(gloss, [[0, '#fff', 0.38], [0.45, '#fff', 0.06], [1, '#000', 0.45]]) +
+    radial(floor, [[0, '#000', 0.7], [1, '#000', 0]]) + `</defs>` +
+    `<ellipse cx="32" cy="48" rx="31" ry="4" fill="url(#${floor})"/>` +
+    face(front, 0) + face(top, 0, 0.18) + face(side, 0.45) +
+    `<path d="${front}" fill="url(#${gloss})"/>` +
+    // рёбра жёсткости: тёмная канавка и блик рядом
+    `<path d="M15 31V45M19 31V45M42 31V45M19 21L26 14M41 21L48 14M52 22V40M55.500 19V36" stroke="#000" stroke-opacity=".45" stroke-width="1.6"/>` +
+    `<path d="M16 31V45M20 31V45M43 31V45M20 21L27 14M42 21L49 14" stroke="#fff" stroke-opacity=".3" stroke-width=".7"/>` +
+    `<path d="${stripes}" stroke="${trim}" stroke-width="1.8" opacity=".55"/>` +
+    // крышка: щель с тенью и светлой кромкой
+    `<path d="M4 30.5H48L59 19.5" fill="none" stroke="#000" stroke-opacity=".7" stroke-width="1.8"/>` +
+    `<path d="M4.500 29H48L58.500 18.500M4.500 23.700H48L58.500 13.200" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width=".6"/>` +
+    // ручка
+    `<path d="M22 18V11Q22 8 25 8H37Q40 8 40 11V18" fill="none" stroke="#0d0b15" stroke-width="3.6" stroke-linecap="round"/>` +
+    `<path d="M23 11Q23 9 25 9H37" fill="none" stroke="#9aa3b5" stroke-width=".9"/>` +
+    latch(8) + latch(37) +
+    // кодовый замок с подсветкой
+    `<rect x="19" y="26.500" width="14" height="8" rx="1.500" fill="#141220" stroke="url(#${metal})" stroke-width=".9"/>` +
+    [0, 1, 2].map((i) => `<rect x="${21 + i * 3.6}" y="28" width="2.800" height="4" rx=".5" fill="${trim}"/>` +
+      `<path d="M${21.4 + i * 3.6} 30h2" stroke="#000" stroke-width=".6"/>`).join('') +
+    `<circle cx="26" cy="33.500" r=".8" fill="#4dff88"/><circle cx="26" cy="33.500" r="2" fill="#4dff88" opacity=".3"/>` +
+    // эмблема набора
+    `<g transform="translate(29 41)"><path d="${emblem}" transform="translate(.5 .7)" fill="#000" opacity=".6"/>` +
+    `<path d="${emblem}" fill="${trim}" stroke="#fff" stroke-opacity=".5" stroke-width=".3"/></g>` +
+    corner(4, 23, 1, 1) + corner(48, 23, -1, 1) + corner(4, 47, 1, -1) + corner(48, 47, -1, -1) +
+    `<path d="M59 12l-5 5v4l5-5ZM59 35l-5 5v-4l5-5Z" fill="url(#${metal})"/>` +
+    `<path d="M7 25H25L15 45H7Z" fill="#fff" opacity=".09"/>`,
     'cicon', '0 0 64 52', 84, 68,
+  );
+}
+
+/** кристалл-осколок цвета редкости: ободок, грани, преломления и руны */
+export function fragmentIcon(rarity: Rarity): string {
+  const color = RARITY_COLORS[rarity];
+  const rank = RARITIES.indexOf(rarity);
+  const [rim, aura, core] = [uid('fr'), uid('fa'), uid('fc')];
+  const outline = 'M33 2L48 14L45 36L30 50L17 37L19 13Z';
+  const facets: [string, string, number][] = [
+    ['M33 2L19 13L28 20Z', '#fff', 0.55], ['M33 2L48 14L37 19Z', '#fff', 0.25], ['M19 13L17 37L28 32V20Z', '#fff', 0.14],
+    ['M48 14L45 36L37 31V19Z', '#000', 0.35], ['M17 37L30 50L28 32Z', '#000', 0.2], ['M45 36L30 50L37 31Z', '#000', 0.55],
+  ];
+  const runes = 'M30 23l4-3v9l-4 3M30 27h5M25 25l-3 4 3 4M40 23v10l3-4M31 37l3 4 3-5';
+  return svg(
+    `<defs>` + linear(rim, [[0, '#fff'], [0.35, '#8a93a8'], [0.6, '#eef1f8'], [1, '#3c4254']], 1, 1) +
+    radial(aura, [[0, color, 0.35 + rank * 0.1], [1, color, 0]]) +
+    radial(core, [[0, '#fff', 0.85], [0.35, color, 0.5], [1, color, 0]]) + `</defs>` +
+    `<ellipse cx="32" cy="26" rx="30" ry="26" fill="url(#${aura})"/>` +
+    `<path d="${outline}" transform="translate(2 2)" fill="#000" opacity=".5"/>` +
+    `<path d="${outline}" fill="${color}"/>` +
+    facets.map(([d, fill, o]) => `<path d="${d}" fill="${fill}" opacity="${o}" stroke="#fff" stroke-width=".3"/>`).join('') +
+    `<path d="M28 20L37 19V31L28 32Z" fill="${color}" stroke="#fff" stroke-opacity=".6" stroke-width=".5"/>` +
+    `<ellipse cx="32" cy="27" rx="12" ry="16" fill="url(#${core})"/>` +
+    // преломления света внутри
+    `<path d="M21 16L40 44M44 16L24 38M33 4L28 46" stroke="#fff" stroke-opacity=".22" stroke-width=".8"/>` +
+    `<path d="${outline}" fill="none" stroke="url(#${rim})" stroke-width="2.2" stroke-linejoin="round"/>` +
+    `<path d="${runes}" fill="none" stroke="${color}" stroke-width="2.8" stroke-opacity=".65" stroke-linecap="round"/>` +
+    `<path d="${runes}" fill="none" stroke="#fff" stroke-width=".9" stroke-linecap="round"/>` +
+    `<path d="M22 9l1 3 3 1-3 1-1 3-1-3-3-1 3-1Z" fill="#fff"/>` +
+    (rank >= 4 ? `<path d="M50 30l1 3 3 1-3 1-1 3-1-3-3-1 3-1ZM13 24l.700 2 2 .700-2 .700-.700 2-.700-2-2-.700 2-.700Z" fill="#fff"/>` : ''),
+    'cicon', '0 0 64 52', 96, 78,
   );
 }
 
@@ -1241,7 +1328,7 @@ export class UI {
   /** счётчик одной редкости: купить 1 штуку или создать скин */
   private fragmentCard(r: Rarity, shop = false): string {
     return `<div class="card" data-rarity="${r}" style="--r:${RARITY_COLORS[r]}"><b>${r}</b>` +
-      `<small>${this.eco.data.fragments[r]} / ${CRAFT_COST} фрагментов</small>` +
+      `<small>${this.eco.data.fragments[r]} / ${CRAFT_COST} фрагментов</small>${fragmentIcon(r)}` +
       (shop ? `<button data-act="buy-fragment" data-id="${r}" ${this.eco.canBuyFragments(r) ? '' : 'disabled'}>Купить 1 за ${FRAGMENT_PRICES[r]} Gold</button>` : '') +
       (shop ? '' : `<button data-act="sell-fragment" data-id="${r}">Продать за ${this.eco.fragmentSellValue(r)} G</button>`) +
       `<button data-act="craft" data-id="${r}" ${this.eco.canCraft(r) ? '' : 'disabled'}>Скрафтить</button></div>`;
