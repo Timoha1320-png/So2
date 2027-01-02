@@ -3,12 +3,14 @@ import {
   MARKET_RULES, MAX_STICKER_SLOTS, RARITIES, RARITY_COLORS, WEAPONS, emptyStats,
   AVATARS, FRAMES, NICKNAME_MAX, SEASONS,
   ELO_LOSS, ELO_MIN, ELO_START, ELO_WIN, MODES, RANKED_MODES, faceitColor, faceitLevel,
+  FACEIT_THRESHOLDS, LEGACY_FACEIT_THRESHOLDS, MAX_ACCOUNTS,
 } from './types';
 import type {
   ButtonLayout, CaseDef, CaseResult, CharmId, Crosshair, Currency, GloveModel, GrenadeId, Headgear, HudButtonId, HudLayout,
   Item, ItemKind, KnifeId, LevelInfo, MarketLot, MarketState, PassStatus, PatternStyle, PlayerStats, PromoResult, Quality,
   Rarity, Reward, SaveData, Settings, Side, Skin, WeaponId,
   AvatarId, FrameId, PlayerProfile, SeasonId, SeasonProgress, GameMode,
+  AccountInfo, ModeRating, RankedMode,
 } from './types';
 
 const KEY = 'barkhan-save-v1'; // ключ не меняем, чтобы не потерять прогресс
@@ -1256,6 +1258,22 @@ function ensureStarter<T extends SaveData>(data: T): T {
   return data;
 }
 
+// ---------- рейтинг по режимам ----------
+const isRanked = (m?: GameMode): m is RankedMode => !!m && RANKED_MODES.includes(m);
+const toRating = (elo: number): ModeRating => ({ elo, level: faceitLevel(elo) });
+const rankedId = (v: unknown): RankedMode => (v === 'allies' || v === 'duel' ? v : 'defuse');
+
+function cleanRatings(d: Partial<PassSave>): Record<RankedMode, ModeRating> {
+  // старое сохранение: один общий ELO, переносим его уровень во все три режима
+  const old = Number(d.elo) || 0;
+  const level = Math.max(1, LEGACY_FACEIT_THRESHOLDS.filter((min) => old >= min).length);
+  const one = (mode: RankedMode): ModeRating => {
+    const elo = Number(d.ratings?.[mode]?.elo) || FACEIT_THRESHOLDS[level - 1];
+    return toRating(Math.max(ELO_MIN, elo));
+  };
+  return { defuse: one('defuse'), allies: one('allies'), duel: one('duel') };
+}
+
 const fresh = (): PassSave => ensureStarter<PassSave>({
   version: 1, gold: 0, silver: 0, items: [], equipped: {}, knife: 'karambit', gloves: '',
   equippedGrenades: {}, market: { epoch: currentEpoch(), lots: {} },
@@ -1264,6 +1282,8 @@ const fresh = (): PassSave => ensureStarter<PassSave>({
   xp: 0, passClaimed: [], cases: {}, lastDaily: '', settings: defaultSettings(),
   promoUsed: [], levelClaimed: [], charms: {}, fragments: noFragments(), pendingFragments: {},
   stats: emptyStats(), elo: ELO_START,
+  ratings: { defuse: toRating(ELO_START), allies: toRating(ELO_START), duel: toRating(ELO_START) },
+  rankedMode: 'defuse',
   goldPass: false, goldClaimed: [], quests: emptyQuests(),
   seasons: SEASONS.map(emptySeason), passSeason: 1, seasonSeen: 1,
 });
@@ -1436,7 +1456,9 @@ function load(): PassSave {
       fragments,
       pendingFragments,
       stats: cleanStats(d.stats),
-      elo: Math.max(ELO_MIN, num(d.elo) || ELO_START),
+      ratings: cleanRatings(d),
+      rankedMode: rankedId(d.rankedMode),
+      elo: cleanRatings(d)[rankedId(d.rankedMode)].elo,
       goldPass: seasons[0].goldPass,
       goldClaimed: seasons[0].gold,
       seasons,
@@ -1461,10 +1483,33 @@ const newItem = (skinId: string, dropped = false): Item => {
   return item;
 };
 
+// ---------- аккаунты ----------
+// активный аккаунт живёт в KEY и PROFILE_KEY; в списке лежат копии всех, копия активного обновляется при уходе
+const ACCOUNTS_KEY = 'standvibe-accounts-v1';
+interface StoredAccount { profile: PlayerProfile; save: string }
+
+function loadAccounts(): StoredAccount[] {
+  try {
+    const list = JSON.parse(localStorage.getItem(ACCOUNTS_KEY) ?? '[]');
+    return Array.isArray(list) ? list.filter((a) => a?.profile?.id && typeof a.save === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+const storeAccounts = (list: StoredAccount[]): void => localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(list));
+
+const ACCOUNT_CSS = `
+.acc-row { display: flex; gap: 6px; margin-bottom: 6px; }
+.acc-row button:first-child { flex: 1; }
+`;
+
 export class Economy {
   data: PassSave = load();
   profile: PlayerProfile = loadProfile();
   private listeners: Array<() => void> = [];
+  /** после смены аккаунта старая страница не должна писать поверх нового */
+  private frozen = false;
 
   constructor() {
     market = this.data.market;
@@ -1472,6 +1517,21 @@ export class Economy {
     this.syncSeason();
     this.mountProfile();
     this.watchBomb();
+    this.watchMode();
+  }
+
+  /** выбор режима в лобби: подставляем его ELO для значка и сложности ботов */
+  private watchMode(): void {
+    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
+    const label = document.getElementById('mode-name');
+    if (!label) return;
+    new MutationObserver(() => {
+      const mode = this.currentMode();
+      if (!isRanked(mode)) return;
+      this.data.rankedMode = mode;
+      this.data.elo = this.data.ratings[mode].elo;
+      this.commit();
+    }).observe(label, { childList: true, characterData: true, subtree: true });
   }
 
   /** main.ts не сообщает о бомбе, поэтому читаем игровые уведомления: прогресс виден только самому игроку */
@@ -1506,9 +1566,90 @@ export class Economy {
     return MODES.find((m) => m.name === name)?.id;
   }
 
-  rank(): { elo: number; level: number; color: string } {
-    const level = faceitLevel(this.data.elo);
-    return { elo: this.data.elo, level, color: faceitColor(level) };
+  rank(mode?: RankedMode): { elo: number; level: number; color: string } {
+    const current = this.currentMode();
+    const key = mode ?? (isRanked(current) ? current : this.data.rankedMode);
+    const { elo, level } = this.data.ratings[key];
+    return { elo, level, color: faceitColor(level) };
+  }
+
+  // ---------- аккаунты ----------
+  accounts(): AccountInfo[] {
+    const list = loadAccounts().map((a) => a.profile);
+    if (!list.some((p) => p.id === this.profile.id)) list.unshift(this.profile);
+    return list.map((p) => {
+      const active = p.id === this.profile.id;
+      return { id: p.id, nickname: cleanNickname(active ? this.profile.nickname : p.nickname), active };
+    });
+  }
+
+  /** список со свежей копией активного аккаунта */
+  private snapshot(): StoredAccount[] {
+    const list = loadAccounts();
+    const current: StoredAccount = { profile: this.profile, save: JSON.stringify(this.data) };
+    const i = list.findIndex((a) => a.profile.id === this.profile.id);
+    if (i < 0) list.unshift(current);
+    else list[i] = current;
+    return list;
+  }
+
+  /** записывает аккаунт в рабочие ключи и перезагружает игру */
+  private activate(target: StoredAccount, list: StoredAccount[]): boolean {
+    const oldSave = JSON.stringify(this.data);
+    try {
+      storeAccounts(list);
+      localStorage.setItem(KEY, target.save);
+      localStorage.setItem(PROFILE_KEY, JSON.stringify(target.profile));
+    } catch {
+      try {
+        localStorage.setItem(KEY, oldSave);
+        localStorage.setItem(PROFILE_KEY, JSON.stringify(this.profile));
+      } catch { /* хранилище недоступно */ }
+      window.alert('Не удалось сохранить аккаунт: нет места в хранилище');
+      return false;
+    }
+    this.frozen = true;
+    window.location.reload();
+    return true;
+  }
+
+  switchAccount(id: string): boolean {
+    if (id === this.profile.id) return false;
+    const list = this.snapshot();
+    const target = list.find((a) => a.profile.id === id);
+    return !!target && this.activate(target, list);
+  }
+
+  createAccount(name: string): boolean {
+    const list = this.snapshot();
+    if (list.length >= MAX_ACCOUNTS) return false;
+    let id = newPlayerId();
+    while (list.some((a) => a.profile.id === id)) id = newPlayerId();
+    const target: StoredAccount = {
+      profile: { nickname: cleanNickname(name), id, avatar: AVATARS[0].id, frame: FRAMES[0].id },
+      save: JSON.stringify(fresh()),
+    };
+    return this.activate(target, [...list, target]);
+  }
+
+  /** единственный аккаунт заменяется чистым */
+  deleteAccount(id: string): boolean {
+    const list = this.snapshot().filter((a) => a.profile.id !== id);
+    if (id !== this.profile.id) {
+      try {
+        storeAccounts(list);
+      } catch {
+        return false;
+      }
+      this.listeners.forEach((fn) => fn());
+      return true;
+    }
+    if (list[0]) return this.activate(list[0], list);
+    const target: StoredAccount = {
+      profile: { nickname: 'Player', id: newPlayerId(), avatar: AVATARS[0].id, frame: FRAMES[0].id },
+      save: JSON.stringify(fresh()),
+    };
+    return this.activate(target, [target]);
   }
 
   private rankBadge(): string {
@@ -1521,6 +1662,7 @@ export class Economy {
   }
 
   private save(): void {
+    if (this.frozen) return;
     try {
       localStorage.setItem(KEY, JSON.stringify(this.data));
     } catch {
@@ -1583,8 +1725,11 @@ export class Economy {
     else stats.losses++;
     this.bumpQuest('matches');
     const mode = this.currentMode();
-    if (mode && RANKED_MODES.includes(mode)) {
-      this.data.elo = Math.max(ELO_MIN, this.data.elo + (won ? ELO_WIN : -ELO_LOSS));
+    if (isRanked(mode)) {
+      const elo = Math.max(ELO_MIN, this.data.ratings[mode].elo + (won ? ELO_WIN : -ELO_LOSS));
+      this.data.ratings[mode] = toRating(elo);
+      this.data.rankedMode = mode;
+      this.data.elo = elo;
       if (won) this.bumpQuest(mode === 'duel' ? 'duelWins' : mode === 'allies' ? 'alliesWins' : 'compWins');
     }
     this.data.xp += num(kills) * 50 + (won ? 200 : 100);
@@ -2181,7 +2326,7 @@ export class Economy {
   private mountProfile(): void {
     if (typeof document === 'undefined') return;
     const style = document.createElement('style');
-    style.textContent = PROFILE_CSS;
+    style.textContent = PROFILE_CSS + ACCOUNT_CSS;
     document.head.appendChild(style);
 
     const nickname = document.getElementById('nickname');
@@ -2208,8 +2353,15 @@ export class Economy {
     modal.addEventListener('click', (e) => {
       const button = (e.target as HTMLElement).closest<HTMLButtonElement>('button');
       if (!button) return;
-      const { avatar, frame } = button.dataset;
-      if (avatar) this.setAvatar(avatar as AvatarId);
+      const { avatar, frame, accSwitch, accDel } = button.dataset;
+      if (accSwitch) this.switchAccount(accSwitch);
+      else if (accDel) {
+        const name = this.accounts().find((a) => a.id === accDel)?.nickname;
+        if (window.confirm(`Удалить аккаунт «${name}»? Весь прогресс пропадёт без возврата.`)) this.deleteAccount(accDel);
+      } else if (button.hasAttribute('data-acc-new')) {
+        const nick = window.prompt('Ник нового аккаунта', `Player${this.accounts().length + 1}`);
+        if (nick !== null) this.createAccount(nick);
+      } else if (avatar) this.setAvatar(avatar as AvatarId);
       else if (frame) this.setFrame(frame as FrameId);
       else if (button.hasAttribute('data-close')) modal.hidden = true;
     });
@@ -2246,8 +2398,18 @@ export class Economy {
     const frames = FRAMES.map((f) =>
       `<button data-frame="${f.id}" class="${f.id === frame ? 'active' : ''}" ${this.frameUnlocked(f.id) ? '' : 'disabled'}>` +
       `<span class="pf-face frame-${f.id}">${this.avatarArt()}</span>${f.name}<small>ур. ${f.level}</small></button>`).join('');
+    const accounts = this.accounts();
+    const rows = accounts.map((a) =>
+      `<div class="acc-row"><button data-acc-switch="${a.id}" class="${a.active ? 'active' : ''}">${a.nickname} · ${a.id}</button>` +
+      `<button data-acc-del="${a.id}" aria-label="Удалить аккаунт">✕</button></div>`).join('') +
+      (accounts.length < MAX_ACCOUNTS ? '<button data-acc-new>+ Новый аккаунт</button>' : '');
+    const names: Record<RankedMode, string> = { defuse: 'Соревновательный', allies: 'Союзники', duel: 'Дуэль 1×1' };
+    const ranks = (Object.keys(names) as RankedMode[]).map((m) => {
+      const { elo, level, color } = this.rank(m);
+      return `<p>${names[m]}: <b class="faceit" style="--c:${color}">${level}</b> ${elo} ELO</p>`;
+    }).join('');
     const scroll = modal.firstElementChild?.scrollTop ?? 0;
-    modal.innerHTML = `<div class="box"><h2>Профиль</h2><p>ID ${this.profile.id} · уровень ${this.levelInfo().level}</p><p>${this.rankBadge()}</p>` +
+    modal.innerHTML = `<div class="box"><h2>Профиль</h2><p>ID ${this.profile.id} · уровень ${this.levelInfo().level}</p>${ranks}<h3>Аккаунты</h3>${rows}` +
       `<input maxlength="${NICKNAME_MAX}" aria-label="Никнейм" placeholder="Player">` +
       `<h3>Аватарка</h3><div class="pf-grid">${avatars}</div>` +
       `<h3>Рамка</h3><div class="pf-grid frames">${frames}</div><button data-close>Готово</button></div>`;
