@@ -1612,6 +1612,15 @@ export class Economy {
     return MODES.find((m) => m.name === name)?.id;
   }
 
+  /** меню разработчика: выставить ELO режима вручную (не ниже ELO_MIN) */
+  setElo(mode: RankedMode, elo: number): number {
+    const value = Math.max(ELO_MIN, Math.round(elo));
+    this.data.ranks[RANK_KEY[mode]] = toRating(value);
+    if (this.data.rankedMode === mode) this.data.elo = value;
+    this.commit();
+    return value;
+  }
+
   rank(mode?: RankedMode): { elo: number; level: number; color: string } {
     const current = this.currentMode();
     const key = mode ?? (isRanked(current) ? current : this.data.rankedMode);
