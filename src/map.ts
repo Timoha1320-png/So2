@@ -665,7 +665,22 @@ function graffiti(word: string, color: string): THREE.Mesh {
   return mesh;
 }
 
-export function buildMap(textureSize = 128): GameMap {
+const DUEL_SCALE = 0.62;
+let arenaScale = 1;
+let reload = (): void => {};
+
+/** размер арены для следующей сборки; true, если он изменился */
+export const setArenaMode = (mode?: string): boolean => {
+  const next = mode === 'duel' ? DUEL_SCALE : 1;
+  if (next === arenaScale) return false;
+  arenaScale = next;
+  return true;
+};
+/** пересобрать ту же карту в новом размере */
+export const rebuildMap = (): void => reload();
+
+export function buildMap(textureSize = 128, mode?: string): GameMap {
+  setArenaMode(mode);
   const group = new THREE.Group();
   const colliders: THREE.Box3[] = [];
   const covers: THREE.Vector3[] = [];
@@ -824,11 +839,25 @@ export function buildMap(textureSize = 128): GameMap {
     sun.position.set(20, 30, 10);
     group.add(sun);
 
+    // X/Z стен, ящиков, границ, точек и спавнов; высота Y не меняется
+    const k2 = arenaScale;
+    const half = HALF * k2;
+    group.scale.set(k2, 1, k2);
+    group.updateMatrixWorld(true);
+    for (const b of colliders) {
+      b.min.x *= k2; b.min.z *= k2; b.max.x *= k2; b.max.z *= k2;
+    }
+    for (const site of sites) {
+      site.center.x *= k2; site.center.z *= k2; site.radius *= k2;
+    }
+    [spawns.ally, spawns.enemy].forEach((row, i) =>
+      row.forEach((p, j) => p.set((j - 2) * 4 * k2, 0, (i ? -47 : 47) * k2)));
+
     // укрытия: по четыре стороны каждого невысокого или узкого препятствия
     wide = colliders.filter((b) => b.min.y < 0.5)
       .map((b) => b.clone().expandByVector(new THREE.Vector3(0.45, 0, 0.45)));
     const free = (x: number, z: number) =>
-      Math.abs(x) < HALF - 0.5 && Math.abs(z) < HALF - 0.5 &&
+      Math.abs(x) < half - 0.5 && Math.abs(z) < half - 0.5 &&
       !wide.some((b) => x > b.min.x && x < b.max.x && z > b.min.z && z < b.max.z);
     for (const b of colliders) {
       if (b.min.y > 0.5 || b.max.y < 1 || b.max.x - b.min.x > 12 || b.max.z - b.min.z > 16) continue;
@@ -953,6 +982,7 @@ export function buildMap(textureSize = 128): GameMap {
     load(i);
   };
   reshuffle = random;
+  reload = () => load(current);
   random();
   // на первой сборке group ещё не в сцене: небо красим сразу после добавления
   queueMicrotask(() => applySky(THEMES[current].sky));
