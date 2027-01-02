@@ -17,7 +17,7 @@ import type {
   CharmId, GameMode, GrenadeId, GunId, KillEvent, KnifeId, PatternStyle, Side, Skin, Team, WeaponId,
 } from './types';
 import { initDevMenu } from './dev';
-import { UI } from './ui';
+import { UI, stickerIcon } from './ui';
 
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
 const eco = new Economy();
@@ -926,6 +926,84 @@ function buildKnife(body: THREE.Group, id: KnifeId, paint: THREE.Material): void
     .rotation.y = Math.PI / 2;
 }
 
+// ---------- наклейки на оружии ----------
+const stickerTextures = new Map<string, THREE.CanvasTexture>();
+
+/** тот же рисунок, что и в инвентаре: SVG переносится на холст */
+function stickerTexture(skin: Skin): THREE.CanvasTexture {
+  let texture = stickerTextures.get(skin.id);
+  if (texture) return texture;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 256;
+  const result = new THREE.CanvasTexture(canvas);
+  result.colorSpace = THREE.SRGBColorSpace;
+  result.anisotropy = 8;
+  const image = new Image();
+  image.onload = () => {
+    canvas.getContext('2d')!.drawImage(image, 0, 0, 256, 256);
+    result.needsUpdate = true;
+  };
+  const svg = stickerIcon(skin, 256).replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" ');
+  image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  stickerTextures.set(skin.id, result);
+  texture = result;
+  return texture;
+}
+
+/**
+ * До 4 наклеек на левой (видимой от первого лица) стороне. Поверхность ищется лучом,
+ * поэтому наклейка не утопает в цевье, накладках и прочих деталях.
+ */
+function applyStickers(
+  body: THREE.Group, stickers: string[], pistol: boolean, moving: THREE.Group | null, skip: (THREE.Object3D | null)[],
+): void {
+  if (!stickers.length) return;
+  body.updateMatrixWorld(true);
+  const meshes: THREE.Object3D[] = [];
+  const collect = (o: THREE.Object3D): void => {
+    if (skip.includes(o)) return;
+    if ((o as THREE.Mesh).isMesh) meshes.push(o);
+    o.children.forEach(collect);
+  };
+  collect(body);
+
+  const size = pistol ? 0.03 : 0.04;
+  const ray = new THREE.Raycaster();
+  const toRight = new THREE.Vector3(1, 0, 0);
+  const cast = (y: number, z: number) => {
+    ray.set(new THREE.Vector3(-1, y, z), toRight);
+    return ray.intersectObjects(meshes, false)[0];
+  };
+
+  stickers.slice(0, 4).forEach((sid, i) => {
+    const skin = getSkin(sid);
+    if (!skin) return;
+    const z = pistol ? 0.065 - i * 0.033 : 0.045 - i * 0.043;
+    const heights = pistol ? [0.033, 0.015, -0.004] : [0.008, -0.008, 0.022];
+    const y = heights.find((h) => cast(h, z)) ?? heights[0];
+    // самая выступающая точка под наклейкой: центр и четыре края
+    const r = size * 0.35;
+    const hits = [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r]]
+      .map(([dy, dz]) => cast(y + dy, z + dz))
+      .filter(Boolean);
+    const surface = hits.length ? Math.min(...hits.map((h) => h.point.x)) : -0.02;
+
+    const decal = add(body, new THREE.PlaneGeometry(size, size), new THREE.MeshBasicMaterial({
+      map: stickerTexture(skin), transparent: true, alphaTest: 0.05, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+    }), surface - 0.0015, y, z);
+    decal.rotation.y = -Math.PI / 2;
+    decal.renderOrder = 10 + i;
+    // на затворе пистолета наклейка ездит вместе с ним
+    let parent = hits[0]?.object.parent ?? null;
+    while (parent && parent !== moving) parent = parent.parent;
+    if (moving && parent) {
+      decal.updateMatrixWorld(true);
+      moving.attach(decal);
+    }
+  });
+}
+
 function buildWeapon(id: WeaponId, stickers: string[] = []): Model {
   const group = new THREE.Group();
   /** всё оружие; у ножей потом переносится в узел вращения */
@@ -960,11 +1038,6 @@ function buildWeapon(id: WeaponId, stickers: string[] = []): Model {
       muzzle.position.set(0, 0.015, parts.tip - 0.01);
       body.add(muzzle);
       if (item?.stattrak) screen = buildStatTrak(body, item.kills ?? 0, -parts.side * SLIM - 0.006, 0.042, 0.03);
-      stickers.forEach((sid, i) => {
-        const color = getSkin(sid)?.colors[0] ?? '#ffffff';
-        add(body, new THREE.CircleGeometry(0.022, 12), lambert(color), -parts.side * SLIM - 0.002, 0, 0.05 - i * 0.055)
-          .rotation.y = -Math.PI / 2;
-      });
       if (item?.charm) {
         charm = buildCharm(item.charm);
         charm.position.set(-parts.side * SLIM - 0.008, -0.025, parts.charmZ);
@@ -1106,10 +1179,6 @@ function buildWeapon(id: WeaponId, stickers: string[] = []): Model {
       if (slot === 'shotgun') add(body, soft(0.028, 0.04, 0.16), paint, 0, -0.03, front - 0.12);
 
       if (item?.stattrak) screen = buildStatTrak(body, item.kills ?? 0, -0.024, 0.042, 0.03);
-      stickers.forEach((sid, i) => {
-        const color = getSkin(sid)?.colors[0] ?? '#ffffff';
-        add(body, new THREE.CircleGeometry(0.022, 12), lambert(color), -0.018, 0, 0.04 - i * 0.055).rotation.y = -Math.PI / 2;
-      });
       if (item?.charm) {
         charm = buildCharm(item.charm);
         charm.position.set(-0.024, -0.025, -0.06);
@@ -1117,7 +1186,11 @@ function buildWeapon(id: WeaponId, stickers: string[] = []): Model {
       }
     }
   }
-  if (!melee && !skin?.starter) detailGun(id as GunId, body, mag, slide, paint);
+  if (!melee && !skin?.starter) {
+    detailGun(id as GunId, body, mag, slide, paint);
+    // после всех накладок, чтобы наклейки легли поверх них
+    applyStickers(body, stickers, WEAPONS[id].slot === 'pistol', slide, [mag, charm, muzzle]);
+  }
   // StatTrak на ножах — у рукояти
   if (melee && item?.stattrak) {
     screen = buildStatTrak(id === 'daggers' ? spins[0].children[0] : body, item.kills ?? 0, -0.026, 0.004, 0.08);
