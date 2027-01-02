@@ -321,24 +321,39 @@ export function initDevMenu(eco: Economy): void {
     el<HTMLElement>('dev-elo').textContent = eloText(mode);
   }
 
-  function showEditor(): void {
+  /** переключатели читов и рейтинг: доступны без ключа */
+  function cheatPanel(): string {
     const current = eco.data.rankedMode;
+    return `<h2>Чит-меню (Тест)</h2>` +
+      (Object.keys(CHEAT_NAMES) as Cheat[])
+        .map((name) => `<button data-do="cheat" data-name="${name}">${cheatLabel(name)}</button>`).join('') +
+      `<h3>Рейтинг</h3>` +
+      `<label for="dev-elo-mode">Режим<select id="dev-elo-mode">${ELO_MODES.map(([id, text]) =>
+        `<option value="${id}"${id === current ? ' selected' : ''}>${text}</option>`).join('')}</select></label>` +
+      `<p id="dev-elo">${eloText(current)}</p>` +
+      `<button data-do="elo" data-delta="-50">-50 ELO</button>` +
+      `<button data-do="elo" data-delta="-200">-200 ELO</button>` +
+      `<button data-do="elo">Сбросить до 1 lvl (${ELO_MIN} ELO)</button>` +
+      `<button data-do="elo" data-delta="100">+100 ELO</button>`;
+  }
+
+  /** окно по кнопке DEV; промокоды и выдача предметов остаются под ключом */
+  function showCheats(): void {
+    modal.innerHTML =
+      `<div class="box">${cheatPanel()}` +
+      `<button data-do="promo">Промокоды (нужен ключ)</button>` +
+      `<button data-do="close">Закрыть</button></div>`;
+    modal.hidden = false;
+  }
+  window.addEventListener('open-dev', showCheats);
+
+  function showEditor(): void {
     const codes = Object.entries(localCodes());
     const field = (id: string, label: string, control: string) => `<label for="${id}">${label}${control}</label>`;
     const number = (id: string) => `<input id="${id}" type="number" inputmode="numeric" min="0" placeholder="0">`;
     const select = (id: string, list: [string, string][]) => `<select id="${id}">${options(list)}</select>`;
     modal.innerHTML =
-      `<div class="box"><h2>Чит-меню (Тест)</h2>` +
-      (Object.keys(CHEAT_NAMES) as Cheat[])
-        .map((name) => `<button data-do="cheat" data-name="${name}">${cheatLabel(name)}</button>`).join('') +
-      `<h3>Рейтинг</h3>` +
-      field('dev-elo-mode', 'Режим', `<select id="dev-elo-mode">${ELO_MODES.map(([id, text]) =>
-        `<option value="${id}"${id === current ? ' selected' : ''}>${text}</option>`).join('')}</select>`) +
-      `<p id="dev-elo">${eloText(current)}</p>` +
-      `<button data-do="elo" data-delta="-50">-50 ELO</button>` +
-      `<button data-do="elo" data-delta="-200">-200 ELO</button>` +
-      `<button data-do="elo">Сбросить до 1 lvl (${ELO_MIN} ELO)</button>` +
-      `<button data-do="elo" data-delta="100">+100 ELO</button>` +
+      `<div class="box">${cheatPanel()}` +
       `<h2>Новый промокод</h2>` +
       field('dev-name', 'Название', `<input id="dev-name" maxlength="24" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="mycode">`) +
       field('dev-gold', 'Gold', number('dev-gold')) +
@@ -444,6 +459,7 @@ export function initDevMenu(eco: Economy): void {
     if (!btn) return;
     switch (btn.dataset.do) {
       case 'login': void login(); break;
+      case 'promo': if (unlocked) showEditor(); else showLogin(); break;
       case 'cheat': {
         const name = btn.dataset.name as Cheat;
         toggleCheat(name);
