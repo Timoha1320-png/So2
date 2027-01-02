@@ -17,14 +17,33 @@ const steps = new Map<Bot, { x: number; z: number; run: number }>();
 const deaths = new Map<Actor, number>();
 let hits = 0, headHits = 0, headRow = 0, multi = 0, lastKill = 0, roundKills = 0;
 
+/** листаем сами: так прокрутка не зависит от touch-action и чужих обработчиков свайпа */
+function swipeScroll(box: HTMLElement): void {
+  box.style.touchAction = 'none';
+  let lastY = 0, moved = 0;
+  box.addEventListener('touchstart', (e) => {
+    lastY = e.touches[0].clientY;
+    moved = 0;
+  }, { passive: true });
+  box.addEventListener('touchmove', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const y = e.touches[0].clientY;
+    box.scrollTop += lastY - y;
+    moved += Math.abs(lastY - y);
+    lastY = y;
+  }, { passive: false });
+  // после свайпа кнопка под пальцем не должна нажаться
+  box.addEventListener('click', (e) => {
+    if (moved > 10) { e.stopPropagation(); e.preventDefault(); }
+    moved = 0;
+  }, true);
+}
+
 const el = (tag: string, css: string, parent: HTMLElement = document.body): HTMLElement => {
   const node = document.createElement(tag);
   node.style.cssText = css;
-  // main.ts гасит свайпы везде, кроме .scroll: без этого окно не прокрутить
-  if (css.startsWith(PANEL)) {
-    node.className = 'scroll';
-    node.style.touchAction = css.includes('touch-action:none') ? 'none' : 'pan-y';
-  }
+  if (css.startsWith(PANEL) && !css.includes('touch-action:none')) swipeScroll(node);
   parent.appendChild(node);
   return node;
 };
