@@ -1,3 +1,5 @@
+import { XP_PER_LEVEL } from './economy';
+import { MAX_ACCOUNTS } from './types';
 import {
   BUNDLES, CASES, CATALOG, GOLD_PASS_PRICE, MAX_STICKERS, PASS_LEVELS, PASS_NAME, PASS_ONLY_CASES, QUESTS, SKINS, isBound, passRewards, canStatTrak, caseContents, customPromos, formatPattern, getSkin, itemTitle, levelReward, marketRefreshIn, odds,
   patternTransform, priceDeltaOf, priceOf, rewardLabel, skinTitle, stockOf,
@@ -7,7 +9,7 @@ import { redeemCode } from './dev';
 import {
   AVATARS, FRAMES, NICKNAME_MAX, SEASONS,
   BUY_COLUMNS, BUY_GRENADES, CHARMS, CRAFT_COST, CROSSHAIR_COLORS, DISMANTLE_YIELD, FRAGMENT_PRICES, GRENADES, HUD_BUTTONS, KILL_FLAG_LABELS, KIND_LABELS,
-  LAYOUT_SCALE, MODES, FACEIT_THRESHOLDS, RANKED_MODES, PATTERN_STYLE_LABELS, RARITIES, RARITY_COLORS, SIDES, WEAPONS, kdRatio, sideOfTeam,
+  LAYOUT_SCALE, MODES, RANKED_MODES, PATTERN_STYLE_LABELS, RARITIES, RARITY_COLORS, SIDES, WEAPONS, kdRatio, sideOfTeam,
 } from './types';
 import type { AvatarId, FrameId, SeasonId } from './types';
 import type {
@@ -1449,6 +1451,14 @@ export class UI {
       });
     }
 
+    $('btn-profiles').addEventListener('click', () => {
+      this.copyNote = '';
+      this.profileModal.hidden = false;
+      this.renderProfile();
+      this.profileModal.querySelector('input')!.value = this.eco.profile.nickname;
+      document.getElementById('mp-accounts')?.scrollIntoView({ block: 'nearest' });
+    });
+
     const saveName = (): void => {
       const input = this.profileModal.querySelector('input')!;
       this.eco.setNickname(input.value);
@@ -1469,6 +1479,7 @@ export class UI {
       }
       if (avatar) this.eco.setAvatar(avatar as AvatarId);
       else if (frame) this.eco.setFrame(frame as FrameId);
+      else if (act === 'login' || act === 'new' || act === 'delete') this.accountAction(act, btn.dataset.id);
       else if (act === 'save-name') saveName();
       else if (act === 'copy-id') {
         void copyText(this.eco.profile.id).then((ok) => {
@@ -1480,42 +1491,84 @@ export class UI {
     });
   }
 
+  /** уровень и аватарка неактивных аккаунтов лежат в их копиях сохранений */
+  private accountRows(): string {
+    let stored: { profile: { id: string; avatar: string }; save: string }[] = [];
+    try {
+      stored = JSON.parse(localStorage.getItem('standvibe-accounts-v1') ?? '[]');
+    } catch { /* список повреждён: покажем без деталей */ }
+    const list = this.eco.accounts();
+    const rows = list.map((a) => {
+      let avatar: string = this.eco.profile.avatar;
+      let level = this.eco.levelInfo().level;
+      if (!a.active) {
+        const other = stored.find((x) => x.profile?.id === a.id);
+        avatar = other?.profile.avatar ?? avatar;
+        try {
+          level = Math.floor((Number(JSON.parse(other?.save ?? '{}').xp) || 0) / XP_PER_LEVEL) + 1;
+        } catch { level = 1; }
+      }
+      const art = AVATARS.find((x) => x.id === avatar) ?? AVATARS[0];
+      return `<div class="mp-acc${a.active ? ' active' : ''}"><span class="pf-face" style="color:${art.color}">${art.art}</span>` +
+        `<div><b>${a.nickname}</b><small>ID ${a.id}, ур. ${level}</small></div>` +
+        `<button data-act="login" data-id="${a.id}" ${a.active ? 'disabled' : ''}>${a.active ? 'Вы здесь' : 'Войти'}</button>` +
+        `<button class="mp-del" data-act="delete" data-id="${a.id}">Удалить аккаунт</button></div>`;
+    }).join('');
+    return `<section id="mp-accounts"><h3>Аккаунты ${list.length}/${MAX_ACCOUNTS}</h3>${rows}` +
+      `<button data-act="new" ${list.length >= MAX_ACCOUNTS ? 'disabled' : ''}>+ Создать новый аккаунт</button></section>`;
+  }
+
+  private accountAction(act: string, id = ''): void {
+    if (act === 'login') this.eco.switchAccount(id);
+    else if (act === 'new') {
+      const name = window.prompt('Ник нового аккаунта', `Player${this.eco.accounts().length + 1}`);
+      if (name !== null) this.eco.createAccount(name);
+    } else if (act === 'delete') {
+      const name = this.eco.accounts().find((a) => a.id === id)?.nickname;
+      if (window.confirm(`Удалить аккаунт «${name}»? Весь прогресс пропадёт без возврата.`)) this.eco.deleteAccount(id);
+    }
+  }
+
   private renderProfile(): void {
     if (this.profileModal.hidden) return;
-    const { profile } = this.eco;
+    const { profile, data } = this.eco;
     const { level } = this.eco.levelInfo();
     const frame = this.eco.frameUnlocked(profile.frame) ? profile.frame : 'bronze';
     const mine = AVATARS.find((a) => a.id === profile.avatar) ?? AVATARS[0];
     const avatars = AVATARS.map((a) =>
-      `<button data-avatar="${a.id}" class="${a.id === mine.id ? 'active' : ''}" title="${a.name}" aria-label="${a.name}" ` +
-      `style="color:${a.color}">${a.art}</button>`).join('');
+      `<button data-avatar="${a.id}" class="${a.id === mine.id ? 'active' : ''}" aria-label="${a.name}" style="color:${a.color}">${a.art}</button>`).join('');
     const frames = FRAMES.map((f) => {
       const open = this.eco.frameUnlocked(f.id);
       return `<button data-frame="${f.id}" class="${f.id === frame ? 'active' : ''}" ${open ? '' : 'disabled'}>` +
-        `<span class="pf-face frame-${f.id}" style="color:${mine.color}">${mine.art}</span><b>${f.name}</b>` +
-        `<small>${f.id === frame ? '✓ Выбрана' : open ? `ур. ${f.level}` : `🔒 нужен ур. ${f.level}`}</small></button>`;
+        `<span class="pf-face frame-${f.id}" style="color:${mine.color}">${mine.art}</span><b>${f.name}</b><small>ур. ${f.level}</small></button>`;
     }).join('');
+    const ranks = ([['defuse', 'Соревновательный'], ['allies', 'Союзники'], ['duel', 'Дуэль 1×1']] as const).map(([mode, name]) => {
+      const r = this.eco.rank(mode);
+      return `<div class="mp-rank"><small>${name}</small>${faceitBadge(r.level, r.color, 44)}<b>ELO ${r.elo}</b></div>`;
+    }).join('');
+    const st = data.stats;
+    const ring = (title: string, value: string, part: number, detail: string): string =>
+      `<div class="mp-stat"><i style="--p:${Math.round(part * 100)}%"><b>${value}</b></i><div><b>${title}</b><small>${detail}</small></div></div>`;
+    const top = (Object.entries(st.weaponKills) as [WeaponId, number][])
+      .filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]).slice(0, 5)
+      .map(([id, n]) => `<li>${weaponIcon(id)}<span>${WEAPONS[id].name}</span><b>${n}</b></li>`).join('');
     // value поля здесь не задаём: иначе обновление затрёт набираемый ник
     patch(this.profileModal,
       `<div class="box mp"><header><h2>Мой профиль</h2><button data-close aria-label="Закрыть">✕</button></header>` +
+      `<div class="mp-cols"><div>` +
       `<div class="mp-top"><span class="pf-face mp-big frame-${frame}" style="color:${mine.color}">${mine.art}</span>` +
       `<div class="mp-fields"><div class="mp-row"><input maxlength="${NICKNAME_MAX}" aria-label="Никнейм" placeholder="Player" autocomplete="off" enterkeyhint="done">` +
-      `<button data-act="save-name">Сохранить</button></div>` +
-      `<div class="mp-row"><span>ID <b>${profile.id}</b> · уровень ${level}</span>` +
-      `<button data-act="copy-id">${this.copyNote || 'Копировать'}</button></div></div></div>` +
-      this.rankCard() +
+      `<button data-act="save-name" aria-label="Сохранить ник">✎</button></div>` +
+      `<div class="mp-row"><span>ID <b>${profile.id}</b></span><button data-act="copy-id">${this.copyNote || 'Копировать'}</button></div>` +
+      `<small>Уровень ${level}</small><div class="fc-bar"><b style="width:${(data.xp % XP_PER_LEVEL) / XP_PER_LEVEL * 100}%;background:#ffb020"></b></div></div></div>` +
+      `<h3>Текущие ранги</h3><div class="mp-ranks">${ranks}</div>` +
+      ring('Процент побед', `${Math.round(st.wins / Math.max(1, st.wins + st.losses) * 100)}%`, st.wins / Math.max(1, st.wins + st.losses), `Побед ${st.wins}, поражений ${st.losses}`) +
+      ring('K/D', (st.kills / Math.max(1, st.deaths)).toFixed(2), st.kills / Math.max(1, st.kills + st.deaths), `Убийств ${st.kills}, смертей ${st.deaths}`) +
+      `<p>Сыграно матчей: <b>${st.matches}</b></p></div>` +
+      `<div><h3>Топ-5 оружия</h3><ol class="mp-guns">${top || '<li>Пока нет убийств. Сыграйте матч.</li>'}</ol>` +
+      this.accountRows() +
       `<h3>Аватарка</h3><div class="mp-grid avatars">${avatars}</div>` +
-      `<h3>Рамка за уровень</h3><div class="mp-grid frames">${frames}</div></div>`);
-  }
-
-  private rankCard(): string {
-    const { elo, level, color } = this.eco.rank();
-    const from = FACEIT_THRESHOLDS[level - 1];
-    const to = FACEIT_THRESHOLDS[level];
-    const part = to ? Math.max(0, Math.min(100, ((elo - from) / (to - from)) * 100)) : 100;
-    return `<div class="fc-card">${faceitBadge(level, color, 52)}<div><b>FACEIT ${level} lvl · ${elo} ELO</b>` +
-      `<div class="fc-bar"><b style="width:${part}%;background:${color}"></b></div>` +
-      `<small>${to ? `До ${level + 1} уровня: ${to - elo} ELO` : 'Максимальный уровень'}</small></div></div>`;
+      `<h3>Рамка за уровень</h3><div class="mp-grid frames">${frames}</div></div></div></div>`);
   }
 
   // ---------- Battle Pass ----------
