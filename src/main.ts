@@ -1920,6 +1920,24 @@ function finish(won: boolean): void {
   ui.showResult(won ? 'Победа' : 'Поражение', `Счёт ${score.ally}:${score.enemy}, ваших убийств: ${player.kills}.${rank} Заберите награду в лобби.`);
 }
 
+// ---------- переключатели тестера из меню разработчика ----------
+// Большинство из них dev.ts подключает сам; здесь только то, чему нужен доступ к состоянию main.ts.
+let devOn: Record<string, boolean> = {};
+let devRead = -1000;
+function dev(id: string): boolean {
+  const now = performance.now();
+  if (now - devRead > 250) {
+    devRead = now;
+    try {
+      const saved = JSON.parse(localStorage.getItem('standvibe-tester') ?? '{}');
+      devOn = saved?.tester === true && saved.on ? saved.on : {};
+    } catch {
+      devOn = {};
+    }
+  }
+  return devOn[id] === true;
+}
+
 // ---------- хит-маркер ----------
 let hitFade: Animation | undefined;
 function showHitMarker(headshot: boolean): void {
@@ -1942,6 +1960,8 @@ function damage(
   attacker: Actor, victim: Actor, amount: number, flags: KillEvent['flags'] = {}, byGrenade = false,
 ): void {
   if (!playing || !victim.alive || freeze > 0 || roundOver > 0) return;
+  // God Mode: закрывает и урон от своих гранат, который идёт мимо world.damage
+  if (victim === player && dev('god')) return;
   // бот замечает приседание с задержкой: пулю, пришедшую уже в укрытие, не засчитываем
   if (victim === player && attacker !== player && isCrouching && !byGrenade
     && !botMap.lineOfSight(attacker.pos.clone().setY(attacker.pos.y + BOT_AIM), player.pos.clone().setY(player.pos.y + BOT_AIM))) return;
@@ -2508,8 +2528,13 @@ function shoot(): void {
     return;
   }
   if (!w.melee) {
-    if (a.ammo <= 0) { reload(); return; }
-    a.ammo--;
+    if (dev('ammo')) {
+      if (a.ammo <= 0) a.ammo = w.mag;
+    } else {
+      a.ammo = Math.min(a.ammo, w.mag); // после выключения Infinite Ammo
+      if (a.ammo <= 0) { reload(); return; }
+      a.ammo--;
+    }
     flash = 0.05;
     if (model?.flash) model.flash.rotation.z = Math.random() * Math.PI * 2;
     shotSound(w.id === 'val' || w.id === 'usp' ? 0.4 : 0.9, w.slot === 'pistol' ? 3200 : 2000);
@@ -2747,6 +2772,8 @@ function updatePlayer(dt: number): void {
   eyeHeight += ((isCrouching ? EYE_CROUCH : EYE_STAND) - eyeHeight) * Math.min(1, dt * 12);
 
   vy -= 18 * dt;
+  // в полёте скорость падения не копится (высоту по взгляду ведёт dev.ts)
+  if (dev('fly')) { vy = 0; jumping = false; }
   player.pos.y += vy * dt;
   const ground = map.groundHeight(player.pos, 0.35);
   if (player.pos.y <= ground && vy <= 0) {
@@ -2790,6 +2817,7 @@ function update(dt: number): void {
   }
   if (!playing) return;
 
+  if (dev('money')) money = 16000;
   updatePlayer(dt);
   firePressed = false;
   updateGrenades(dt);
@@ -3280,6 +3308,69 @@ function litMap(): void {
   });
 }
 
+// ---------- размеры ботов: поверх значений из dev.ts ----------
+scene.onBeforeRender = (...args) => {
+  THREE.Scene.prototype.onBeforeRender.apply(scene, args);
+  const inMatch = !$('hud').hidden;
+  for (const bot of bots) {
+    const enemy = inMatch && bot.team !== player.team;
+    bot.mesh.scale.setScalar(enemy && dev('tiny') ? 0.6 : 1);
+    (bot as unknown as { rig: { head: THREE.Object3D } }).rig.head.scale.setScalar(enemy && dev('bighead') ? 2.3 : 1);
+  }
+};
+
+// ---------- кнопки меню тестера ----------
+/** за спину ближайшего живого врага, лицом к нему */
+function teleportBehind(): void {
+  if (!playing || !player.alive) return;
+  const target = aliveEnemies()
+    .sort((a, b) => a.pos.distanceToSquared(player.pos) - b.pos.distanceToSquared(player.pos))[0];
+  if (!target) { ui.notice('Живых врагов нет', 1200); return; }
+  const facing = target.mesh.rotation.y;
+  player.pos.set(target.pos.x - Math.sin(facing) * 1.6, target.pos.y, target.pos.z - Math.cos(facing) * 1.6);
+  map.collide(player.pos, 0.4);
+  yaw = facing + Math.PI;
+  pitch = 0;
+  pending.yaw = pending.pitch = 0;
+  vy = 0;
+}
+
+function instantBomb(): void {
+  if (!playing || !bombMode()) { ui.notice('Только в режиме с бомбой', 1500); return; }
+  if (freeze > 0 || roundOver > 0) { ui.notice('Дождитесь начала раунда', 1500); return; }
+  worker = null;
+  progress = 0;
+  if (planted) { endRound(enemyOf(attackers), 'Бомба обезврежена'); return; }
+  // на точке ставим под собой, иначе в центре выбранной точки
+  const onSite = player.alive && map.sites.some((s) => near(player, s.center, s.radius));
+  planted = (onSite ? player.pos : targetSite.center).clone();
+  bomb.position.copy(planted).setY(planted.y + 0.13);
+  bomb.visible = true;
+  fuse = 35;
+  ui.notice('Бомба установлена', 3000);
+}
+
+// перехватываем раньше обработчика из dev.ts
+document.addEventListener('click', (e) => {
+  const button = (e.target as HTMLElement).closest<HTMLElement>('#tm-panel button[data-run="teleport"], #tm-panel button[data-bomb]');
+  if (!button) return;
+  e.stopPropagation();
+  if (button.dataset.run) teleportBehind();
+  else instantBomb();
+}, true);
+
+// в dev.ts кнопка бомбы нарисована отключённой: включаем после каждой перерисовки окна
+const testerPanel = document.getElementById('tm-panel');
+if (testerPanel) {
+  new MutationObserver(() => {
+    const button = testerPanel.querySelector<HTMLButtonElement>('button[disabled]');
+    if (!button) return;
+    button.disabled = false;
+    button.dataset.bomb = '1';
+    button.textContent = 'Мгновенный плент/дефуз';
+  }).observe(testerPanel, { childList: true });
+}
+
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05);
@@ -3313,7 +3404,7 @@ renderer.setAnimationLoop(() => {
     camera.rotation.set(pitch, yaw, 0);
     const held = player.weapon;
     // приближение по прицелу только у снайперок и коллиматоров, у остальных лёгкое
-    fov = !aiming ? 75 : WEAPONS[held].slot === 'sniper' || hasReflex(held) ? WEAPONS[held].zoomFov : 58;
+    fov = !aiming ? (dev('fov') ? 110 : 75) : WEAPONS[held].slot === 'sniper' || hasReflex(held) ? WEAPONS[held].zoomFov : 58;
   } else {
     bots.forEach((b) => (b.mesh.visible = false));
     hero.rotation.y = heroYaw;
@@ -3323,12 +3414,12 @@ renderer.setAnimationLoop(() => {
   }
   if (camera.fov !== fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
   $('scope').hidden = !scoped;
-  blindScreen.style.opacity = String(playing ? Math.min(1, blind) : 0);
+  blindScreen.style.opacity = String(playing && !dev('noflash') ? Math.min(1, blind) : 0);
   // внутри облака почти ничего не видно
   const inside = playing ? smokes.reduce((most, s) => Math.max(most,
     clamp01((GRENADES.smoke.radius - camera.position.distanceTo(s.pos)) / 1.5)
     * clamp01(s.age / 1.2) * clamp01((SMOKE_TIME - s.age) / 2)), 0) : 0;
-  fogScreen.style.opacity = String(inside * 0.92);
+  fogScreen.style.opacity = String(dev('noflash') ? 0 : inside * 0.92);
   syncSpectatorView(spectating);
   if (inMatch && !paused && !spectating) animateViewModel(dt);
 
