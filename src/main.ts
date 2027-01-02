@@ -9,7 +9,7 @@ import { DEFAULT_AGENTS, Economy, getSkin, patternTransform } from './economy';
 import { buildMap } from './map';
 import type { BombSite } from './map';
 import {
-  ANIM_TIME, ARMS_ORDER, BUY_GRENADES, CHARMS, DETAIL_PRESETS, GRENADES, KILLS_PER_LEVEL, KNIFE_ANIMS, MODES, RESOLUTION_PRESETS, SIDES,
+  ANIM_TIME, ARMS_ORDER, BUY_GRENADES, CHARMS, DETAIL_PRESETS, GRENADES, KILLS_PER_LEVEL, KNIFE_ANIMS, MODES, RANKED_MODES, RESOLUTION_PRESETS, SIDES,
   TDM_TARGET, WEAPONS, otherSide,
 } from './types';
 import type {
@@ -66,9 +66,10 @@ function resize(): void {
 function applySettings(): void {
   const { pixelRatio, drawDistance } = RESOLUTION_PRESETS[eco.data.settings.resolution];
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatio));
-  camera.far = drawDistance;
-  fog.near = drawDistance * 0.45;
-  fog.far = drawDistance;
+  // небо имеет радиус 140 м, а диагональ арены около 150 м
+  camera.far = 260;
+  fog.near = drawDistance * 0.8;
+  fog.far = drawDistance * 1.6;
   resize();
 }
 window.addEventListener('resize', resize);
@@ -1736,7 +1737,8 @@ function showObjective(): string {
   const task = mode === 'duel' ? 'уничтожьте противников'
     : bombMode() ? SIDES[matchSide].bombTask
       : mode === 'arms' ? 'пройдите всё оружие первым' : `наберите ${TDM_TARGET} убийств`;
-  $('objective').textContent = `${matchSide}: ${task}`;
+  const rank = RANKED_MODES.includes(mode) ? ` · FACEIT ${eco.rank().level} lvl` : '';
+  $('objective').textContent = `${matchSide}: ${task}${rank}`;
   return task;
 }
 
@@ -1798,7 +1800,7 @@ function startRound(): void {
   player.weapon = primary;
   freeze = 7;
   roundOver = 0;
-  time = mode === 'duel' ? 60 : 100;
+  time = mode === 'duel' ? 90 : 130; // карты стали больше
   planted = null;
   bomb.visible = false;
   worker = null;
@@ -1821,8 +1823,12 @@ function finish(won: boolean): void {
   playing = false;
   releaseAll();
   for (let i = 0; i < matchDeaths; i++) eco.recordDeath();
-  eco.recordMatch(player.kills, won);
-  ui.showResult(won ? 'Победа' : 'Поражение', `Счёт ${score.ally}:${score.enemy}, ваших убийств: ${player.kills}. Заберите награду в лобби.`);
+  const before = eco.rank().elo;
+  eco.recordMatch(player.kills, won); // ELO начисляется внутри
+  const { elo, level } = eco.rank();
+  const change = elo - before;
+  const rank = RANKED_MODES.includes(mode) ? ` FACEIT ${level} lvl · ${elo} ELO (${change >= 0 ? '+' : ''}${change}).` : '';
+  ui.showResult(won ? 'Победа' : 'Поражение', `Счёт ${score.ally}:${score.enemy}, ваших убийств: ${player.kills}.${rank} Заберите награду в лобби.`);
 }
 
 function damage(
@@ -2957,11 +2963,12 @@ function litMap(): void {
       o.color.lerp(new THREE.Color(0xffd9a0), 0.35);
       o.intensity *= 1.2;
       o.castShadow = true;
-      o.shadow.mapSize.set(1024, 1024);
+      o.position.set(50, 75, 25); // солнце дальше: тени накрывают всю арену
+      o.shadow.mapSize.set(2048, 2048);
       const cam = o.shadow.camera;
-      cam.left = cam.bottom = -45;
-      cam.right = cam.top = 45;
-      cam.far = 100;
+      cam.left = cam.bottom = -80;
+      cam.right = cam.top = 80;
+      cam.far = 220;
       o.shadow.bias = -0.0005;
       o.shadow.normalBias = 0.04;
     } else if (o instanceof THREE.Mesh && !(o.material as THREE.Material).transparent
