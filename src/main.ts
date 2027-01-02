@@ -3141,3 +3141,105 @@ renderer.setAnimationLoop(() => {
     renderer.render(viewScene, viewCamera);
   }
 });
+// === ХИТ-МАРКЕРЫ ВОКРУГ ПРИЦЕЛА (БЕЛЫЙ — ТЕЛО, КРАСНЫЙ — ГОЛОВА) ===
+(() => {
+  if (typeof document === 'undefined' || document.getElementById('sv-hitmarker')) return;
+
+  const style = document.createElement('style');
+  style.textContent = `
+    #sv-hitmarker {
+      position: fixed;
+      left: 50%;
+      top: 50%;
+      width: 28px;
+      height: 28px;
+      transform: translate(-50%, -50%) scale(0.75);
+      pointer-events: none;
+      z-index: 9999;
+      opacity: 0;
+      transition: opacity 0.08s ease-out, transform 0.12s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    #sv-hitmarker.show {
+      opacity: 1;
+      transform: translate(-50%, -50%) scale(1);
+    }
+    #sv-hitmarker.head {
+      transform: translate(-50%, -50%) scale(1.25);
+    }
+    #sv-hitmarker span {
+      position: absolute;
+      width: 9px;
+      height: 2.5px;
+      background: #ffffff;
+      border-radius: 2px;
+      box-shadow: 0 0 4px rgba(0, 0, 0, 0.9);
+      left: 50%;
+      top: 50%;
+    }
+    #sv-hitmarker.head span {
+      background: #ff2a2a;
+      box-shadow: 0 0 8px rgba(255, 30, 30, 0.95), 0 0 2px #ffffff;
+      height: 3px;
+      width: 11px;
+    }
+    #sv-hitmarker span:nth-child(1) { transform: translate(-13px, -50%) rotate(45deg); }
+    #sv-hitmarker span:nth-child(2) { transform: translate(4px, -50%) rotate(-45deg); }
+    #sv-hitmarker span:nth-child(3) { transform: translate(-13px, -50%) rotate(-45deg); }
+    #sv-hitmarker span:nth-child(4) { transform: translate(4px, -50%) rotate(45deg); }
+  `;
+  document.head.appendChild(style);
+
+  const hm = document.createElement('div');
+  hm.id = 'sv-hitmarker';
+  hm.innerHTML = '<span></span><span></span><span></span><span></span>';
+  document.body.appendChild(hm);
+
+  let timer: number | undefined;
+  let audioCtx: AudioContext | null = null;
+
+  const playHitSound = (head: boolean) => {
+    try {
+      const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!audioCtx) audioCtx = new Ctx();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = head ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(head ? 1350 : 720, audioCtx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(head ? 420 : 240, audioCtx.currentTime + 0.055);
+      gain.gain.setValueAtTime(head ? 0.22 : 0.14, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.06);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + 0.065);
+    } catch {}
+  };
+
+  const triggerHitmarker = (head = false) => {
+    hm.classList.remove('show', 'head');
+    void hm.offsetWidth;
+    if (head) hm.classList.add('head');
+    hm.classList.add('show');
+    playHitSound(head);
+    if (timer) window.clearTimeout(timer);
+    timer = window.setTimeout(() => hm.classList.remove('show', 'head'), head ? 220 : 150);
+  };
+
+  (window as unknown as { showHitmarker?: (head?: boolean) => void }).showHitmarker = triggerHitmarker;
+
+  // Автоматически срабатывает при появлении записи в килл-фиде или индикаторе попадания
+  const observer = new MutationObserver((mutations) => {
+    for (const m of mutations) {
+      m.addedNodes.forEach((node) => {
+        if (!(node instanceof HTMLElement)) return;
+        const text = (node.textContent || '') + ' ' + (node.innerHTML || '');
+        const isHead = /head|голову|hs|💀|🎯/i.test(text);
+        if (node.closest('#killfeed, .killfeed, [id*="kill"], [class*="kill"]') || node.matches('.hit, [class*="damage"], [class*="hit"]')) {
+          triggerHitmarker(isHead);
+        }
+      });
+    }
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+})();
