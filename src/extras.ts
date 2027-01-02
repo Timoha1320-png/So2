@@ -1,10 +1,8 @@
-// Дополнения: шаги, сложность ботов, MVP, контракты, тир, достижения, серии убийств, графика.
+// Дополнения: шаги, MVP, достижения, серии убийств, графика.
 import * as THREE from 'three';
 import type { Actor } from './bots';
 import type { Bot } from './bots';
-import { SKINS, getSkin, isBound, skinTitle } from './economy';
 import type { Economy } from './economy';
-import { RARITIES } from './types';
 
 let eco: Economy;
 let scene: THREE.Scene;
@@ -60,8 +58,6 @@ function banner(text: string, color = '#ffd21f'): void {
 function achieve(id: string, name: string, silver: number): void {
   if (eco.redeemReward(`ACH:${id}`, { silver }).status === 'ok') banner(`🏆 ${name} +${silver} Silver`, '#3dff6a');
 }
-const ACHIEVEMENTS: [string, string][] = [['first', 'Первая кровь'], ['head5', '5 хедшотов подряд'], ['ace', 'Эйс'], ['defuse', 'Разминировал в последний момент'], ['aim', 'Реакция быстрее 500 мс']];
-
 // ---------- звук шагов ----------
 function step(volume: number, pan: number): void {
   if (!audio) return;
@@ -79,75 +75,6 @@ function step(volume: number, pan: number): void {
   source.connect(filter).connect(gain).connect(side).connect(audio.destination);
   source.start();
 }
-
-// ---------- контракты ----------
-const usable = (rarity: string) => eco.data.items.filter((i) => getSkin(i.skinId)?.rarity === rarity
-  && !getSkin(i.skinId)!.limited && !getSkin(i.skinId)!.charmId && !isBound(i) && !i.stickers.length && !i.charm
-  && !Object.values(eco.data.equipped).includes(i.uid) && !Object.values(eco.data.equipped).includes(i.skinId));
-
-function contract(index: number): string {
-  const items = usable(RARITIES[index]).slice(0, 10);
-  const pool = SKINS.filter((s) => s.rarity === RARITIES[index + 1] && !s.limited && !s.charmId);
-  if (items.length < 10 || !pool.length) return 'Не хватает скинов';
-  const inner = eco as unknown as { removeItem(uid: string): unknown; grant(r: { skinId: string }): void; commit(): void };
-  const won = pool[Math.floor(Math.random() * pool.length)];
-  if (!items.every((i) => inner.removeItem(i.uid))) return 'Не удалось обменять';
-  inner.grant({ skinId: won.id });
-  inner.commit();
-  return `Получено: ${skinTitle(won)}`;
-}
-
-// ---------- тир: тренировка реакции ----------
-function range(): void {
-  const box = el('div', PANEL + ';touch-action:none');
-  const info = el('p', '', box);
-  const target = el('div', 'position:absolute;width:56px;height:56px;border-radius:50%;background:radial-gradient(#fff 18%,#ff3b30 22%,#ff3b30 45%,#fff 50%,#ff3b30 55%)', box);
-  let count = 0, total = 0, shown = 0;
-  const next = () => {
-    target.style.left = `${5 + Math.random() * 75}%`;
-    target.style.top = `${18 + Math.random() * 68}%`;
-    info.textContent = `Мишень ${count + 1} из 20`;
-    shown = performance.now();
-  };
-  target.onpointerdown = () => {
-    total += performance.now() - shown;
-    if (++count < 20) return next();
-    const average = Math.round(total / count);
-    target.remove();
-    info.textContent = `Средняя реакция: ${average} мс`;
-    if (average < 500) achieve('aim', 'Быстрая реакция', 150);
-  };
-  const close = el('button', 'position:absolute;right:12px;top:12px;padding:10px', box);
-  close.textContent = 'Закрыть';
-  close.onclick = () => box.remove();
-  next();
-}
-
-function menu(note = ''): void {
-  const old = document.getElementById('x-menu');
-  const scroll = old?.scrollTop ?? 0;
-  old?.remove();
-  const box = el('div', PANEL);
-  box.id = 'x-menu';
-  const level = localStorage.getItem('so2-difficulty') ?? 'normal';
-  box.innerHTML = `<h3>Сложность ботов (не рейтинг)</h3>` +
-    [['easy', 'Лёгкие'], ['normal', 'Средние'], ['hard', 'Тяжёлые: +100 Silver за победу']].map(([id, name]) => `${BTN} data-d="${id}">${id === level ? '✔ ' : ''}${name}</button>`).join('') +
-    `<h3>Контракты: 10 → 1</h3><p>${note}</p>` +
-    RARITIES.slice(0, -1).map((r, i) => `${BTN} data-c="${i}">${r} → ${RARITIES[i + 1]} (${usable(r).length}/10)</button>`).join('') +
-    `<h3>Достижения</h3>` + ACHIEVEMENTS.map(([id, name]) => `<div>${eco.data.promoUsed.includes(`ACH:${id}`) ? '✅' : '🔒'} ${name}</div>`).join('') +
-    `${BTN} data-range>Тир</button>${BTN} data-close>Закрыть</button>`;
-  box.onclick = (e) => {
-    const b = (e.target as HTMLElement).closest('button');
-    if (!b) return;
-    if (b.dataset.d) { localStorage.setItem('so2-difficulty', b.dataset.d); menu(); }
-    else if (b.dataset.c) {
-      if (confirm('Обменять 10 незадействованных скинов на 1?')) menu(contract(Number(b.dataset.c)));
-    } else { box.remove(); if ('range' in b.dataset) range(); }
-  };
-  box.scrollTop = scroll; // после выбора остаёмся на том же месте
-}
-
-let openButton: HTMLElement;
 
 export const extras = {
   init(economy: Economy, world: THREE.Scene): void {
@@ -173,9 +100,7 @@ export const extras = {
     sky = new THREE.Mesh(new THREE.SphereGeometry(150, 24, 16), new THREE.MeshBasicMaterial({ map, side: THREE.BackSide, fog: false, depthWrite: false }));
     sky.renderOrder = -1;
     scene.add(sky);
-    openButton = el('button', 'position:fixed;right:8px;bottom:80px;z-index:20;padding:10px 14px');
-    openButton.textContent = '★ Ещё';
-    openButton.onclick = () => menu();
+    localStorage.removeItem('so2-difficulty'); // выбора больше нет: боты обычные
     document.addEventListener('pointerdown', () => { audio ??= new AudioContext(); void audio.resume(); });
   },
 
@@ -250,12 +175,10 @@ export const extras = {
       for (const text of [(i ? '' : '⭐ MVP ') + name, String(actor.kills), String(deaths.get(actor) ?? 0)]) row.insertCell().textContent = text;
     });
     box.querySelector('button')!.onclick = () => box.remove();
-    if (won && localStorage.getItem('so2-difficulty') === 'hard') eco.redeemReward(`HARD:${Date.now()}`, { silver: 100 });
   },
 
   frame(dt: number, camera: THREE.PerspectiveCamera, bots: Bot[], me: THREE.Vector3, yaw: number, inMatch: boolean): void {
     cam = camera;
-    openButton.hidden = inMatch;
     sky.position.copy(camera.position);
     for (let i = fx.length - 1; i >= 0; i--) {
       const f = fx[i];
