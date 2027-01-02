@@ -216,14 +216,34 @@ const glassLens = () => new THREE.MeshStandardMaterial({
 
 /** [metalness, roughness] по стилю скина */
 const FINISH: Record<PatternStyle, [number, number]> = {
-  solid: [0.4, 0.5], gradient: [0.55, 0.3], neon: [0.35, 0.35], dragon: [0.5, 0.38], carbon: [0.3, 0.45], gold: [0.75, 0.26],
+  solid: [0.4, 0.5], gradient: [0.75, 0.22], neon: [0.35, 0.35], dragon: [0.5, 0.38], carbon: [0.3, 0.45], gold: [0.75, 0.26],
 };
+
+let surfaceMap: THREE.CanvasTexture | null = null;
+/** общая карта рельефа, шероховатости и металла: царапины ниже краски */
+function surface(): THREE.CanvasTexture {
+  if (surfaceMap) return surfaceMap;
+  const c = document.createElement('canvas');
+  c.width = c.height = 512;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#e6e6e6';
+  g.fillRect(0, 0, 512, 512);
+  let seed = 11;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 2600; i++) {
+    g.fillStyle = i % 2 ? '#ffffff' : '#cfcfcf';
+    g.fillRect(rnd() * 512, rnd() * 512, i % 13 ? 2 : 4 + rnd() * 30, i % 13 ? 2 : 1);
+  }
+  surfaceMap = new THREE.CanvasTexture(c);
+  surfaceMap.wrapS = surfaceMap.wrapT = THREE.RepeatWrapping;
+  return surfaceMap;
+}
 
 /** узор по стилю скина; pattern сдвигает и поворачивает его так же, как на иконке */
 function patterned(
   [a, b]: [string, string], repeat = 1, pattern?: number, style?: PatternStyle, glow = b,
 ): THREE.MeshStandardMaterial {
-  const size = 512;
+  const size = 1024;
   const c = document.createElement('canvas');
   c.width = c.height = size;
   const g = c.getContext('2d')!;
@@ -287,6 +307,36 @@ function patterned(
     g.ellipse(x, y, rx, ry, rnd() * 3, 0, Math.PI * 2);
     g.fill();
   };
+  // второй слой узора по стилю
+  if (style === 'gold') {
+    for (let i = 0; i < 40; i++) {
+      const x = rnd() * 64;
+      const y = rnd() * 64;
+      const r = 1.5 + rnd() * 3;
+      for (const [color, shift] of [['rgba(70,40,0,.6)', 0], ['rgba(255,245,190,.7)', 0.25]] as const) {
+        g.strokeStyle = color;
+        g.lineWidth = 0.3;
+        g.beginPath();
+        g.arc(x, y + shift, r, 0, 4.4);
+        g.arc(x + r * 0.4, y + shift, r * 0.5, 4.4, 8);
+        g.stroke();
+      }
+    }
+  } else if (style === 'dragon') {
+    for (let row = 0; row < 16; row++) {
+      for (let col = 0; col < 14; col++) {
+        const x = col * 5 + (row % 2) * 2.5;
+        line('rgba(255,255,255,.3)', 0.35, [x - 2, row * 4, x, row * 4 + 2.6, x + 2, row * 4]);
+        line('rgba(0,0,0,.45)', 0.5, [x - 2, row * 4 + 0.8, x, row * 4 + 3.4, x + 2, row * 4 + 0.8]);
+      }
+    }
+  } else if (style === 'neon') {
+    for (let i = 0; i < 12; i++) {
+      const x = rnd() * 60;
+      const y = rnd() * 60;
+      line(i % 2 ? glow : b, 0.5, [x, y + 2, x + 2, y, x + 5, y, x + 7, y + 2, x + 5, y + 4, x + 2, y + 4, x, y + 2]);
+    }
+  }
   if (!style || style === 'solid') {
     g.globalAlpha = 0.55;
     for (let i = 0; i < 34; i++) blot([b, glow, '#101218'][i % 3], rnd() * 64, rnd() * 64, 2 + rnd() * 6, 1 + rnd() * 3);
@@ -328,6 +378,7 @@ function patterned(
   // глянцевый лак поверх краски
   const material = new THREE.MeshPhysicalMaterial({
     color: 0xffffff, metalness, roughness, envMap, map: tex, clearcoat: 0.7, clearcoatRoughness: 0.18,
+    bumpMap: surface(), bumpScale: 0.4, roughnessMap: surface(), metalnessMap: surface(),
   });
   if (style === 'neon') {
     material.emissive.set(0xffffff);
@@ -429,20 +480,6 @@ function buildStatTrak(parent: THREE.Object3D, kills: number, x: number, y: numb
 }
 
 /** Плоский клинок: x контура идёт вперёд, y вверх */
-function blade(draw: (s: THREE.Shape) => void): THREE.ExtrudeGeometry {
-  const shape = new THREE.Shape();
-  draw(shape);
-  const geo = new THREE.ExtrudeGeometry(shape, { depth: 0.012, bevelEnabled: false });
-  geo.translate(0, 0, -0.006);
-  geo.rotateY(Math.PI / 2);
-  return geo;
-}
-
-const polygon = (points: number[][]) =>
-  blade((s) => {
-    s.moveTo(points[0][0], points[0][1]);
-    points.slice(1).forEach(([x, y]) => s.lineTo(x, y));
-  });
 
 /** рукоятки бабочки, узлы вращения ножей, магазин и брелок */
 interface Model {
@@ -587,17 +624,10 @@ function buildFlash(size: number): THREE.Group {
 
 /** чёрный стартовый тактический нож: клинок, светлая кромка, гарда, насечки, навершие */
 function buildStarterKnife(body: THREE.Group): void {
-  const black = lambert(0x14161b);
-  const edge = lambert(0x565c68);
-  const grip = lambert(0x0a0b0e);
-  add(body, polygon([[0, -0.024], [0.2, -0.024], [0.285, 0.018], [0.2, 0.027], [0, 0.027]]), black);
-  add(body, polygon([[0.012, -0.027], [0.2, -0.027], [0.285, 0.018], [0.196, -0.017], [0.012, -0.017]]), edge).scale.x = 1.15;
-  add(body, box(0.004, 0.007, 0.14), edge, 0.007, 0.01, -0.09); // дол
-  add(body, box(0.004, 0.007, 0.14), edge, -0.007, 0.01, -0.09);
-  add(body, box(0.026, 0.085, 0.016), edge, 0, 0, 0.008);
-  add(body, box(0.03, 0.042, 0.13), grip, 0, 0, 0.08);
-  for (let i = 0; i < 5; i++) add(body, box(0.034, 0.046, 0.008), black, 0, 0, 0.038 + i * 0.022);
-  add(body, box(0.034, 0.05, 0.022), edge, 0, 0, 0.156);
+  knifeBlade(body, brightSteel(), [[0, -0.022], [0.15, -0.022], [0.2, -0.018, 0.23, 0.014], [0.17, 0.022], [0, 0.022]],
+    [[0.02, 0], [0.15, 0], [0.15, 0.007], [0.02, 0.007]]);
+  add(body, soft(0.028, 0.068, 0.014, 0.005), gunMetal(), 0, 0, 0.004);
+  knifeHandle(body, 0.13);
 }
 
 type NewGun = 'p350' | 'ump45' | 'fabm' | 'spas' | 'm60' | 'm110';
@@ -776,6 +806,18 @@ function detailGun(id: GunId, body: THREE.Group, mag: THREE.Group | null, slide:
     clip.clear();
     for (let i = 0; i < 5; i++) b(m, 0.046, 0.045, 0.07, 0.062 - i * 0.034, -i * i * 0.005, i * 0.13, 0, clip);
   };
+  const slot = WEAPONS[id].slot;
+  if (slot === 'rifle' && id !== 'val') {
+    c(steel, 0.007, Math.min(barrel, 0.22), 0.047, front - 0.08);
+    b(dark, 0.034, 0.05, 0.03, 0.032, front - 0.16);
+  }
+  // коллиматор с голубой линзой там, где нет прицела и ручки
+  if (!GUNS[id][4] && id !== 'm16' && (slot === 'rifle' || slot === 'smg')) {
+    b(dark, 0.046, 0.016, 0.08, 0.064, -0.05);
+    add(body, new THREE.TorusGeometry(0.025, 0.006, 10, 24), dark, 0, 0.097, -0.075);
+    add(body, new THREE.CircleGeometry(0.022, 24), Object.assign(glassLens(), { transparent: true, opacity: 0.45 }), 0, 0.097, -0.075);
+  }
+  if (slot === 'pistol') for (let i = 0; i < 4; i++) b(dark, 0.052, 0.012, 0.008, -0.052, front + 0.025 + i * 0.015);
   switch (id) {
     case 'akr':
       b(wood, 0.084, 0.06, 0.17, -0.012, front + 0.09); b(wood, 0.055, 0.032, 0.14, 0.052, front + 0.09);
@@ -825,6 +867,77 @@ function detailGun(id: GunId, body: THREE.Group, mag: THREE.Group | null, slide:
   }
 }
 
+/** [x, y] — прямой отрезок, [cx, cy, x, y] — дуга; x идёт к острию, y — к обуху */
+type Outline = number[][];
+function outline(points: Outline): THREE.Shape {
+  const shape = new THREE.Shape();
+  points.forEach((p, i) => {
+    if (p.length === 4) shape.quadraticCurveTo(p[0], p[1], p[2], p[3]);
+    else if (i) shape.lineTo(p[0], p[1]);
+    else shape.moveTo(p[0], p[1]);
+  });
+  return shape;
+}
+
+function extrude(shape: THREE.Shape, depth: number, bevel: number): THREE.ExtrudeGeometry {
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth, bevelEnabled: bevel > 0, bevelThickness: bevel, bevelSize: bevel * 0.8, bevelSegments: 2, curveSegments: 16,
+  });
+  geo.translate(0, 0, -depth / 2);
+  geo.rotateY(Math.PI / 2);
+  return geo;
+}
+
+/** клинок со скосом и долом */
+function knifeBlade(parent: THREE.Object3D, paint: THREE.Material, blade: Outline, fuller: Outline): void {
+  add(parent, extrude(outline(blade), 0.003, 0.0045), paint);
+  add(parent, extrude(outline(fuller), 0.0128, 0), gunMetal());
+}
+
+/** фигурная рукоять с кольцами-насечками и затыльником */
+function knifeHandle(parent: THREE.Object3D, length: number): void {
+  const grip = outline([[0, -0.018], [-length * 0.5, -0.026, -length, -0.019], [-length - 0.012, 0, -length, 0.019],
+    [-length * 0.5, 0.014, 0, 0.018]]);
+  add(parent, extrude(grip, 0.018, 0.005), polymer());
+  for (let i = 1; i < 5; i++) add(parent, soft(0.031, 0.038, 0.006, 0.003), gunMetal(), 0, -0.001, (length * i) / 5);
+  add(parent, soft(0.032, 0.044, 0.014, 0.006), brightSteel(), 0, 0, length);
+}
+
+interface KnifeShape { blade: Outline; fuller: Outline; handle: number; guard?: number; ring?: number }
+const KNIVES: Partial<Record<KnifeId, KnifeShape>> = {
+  karambit: { handle: 0.14, ring: 0.17, blade: [[0, -0.022], [0, 0.025], [0.17, 0.07, 0.23, -0.11], [0.12, 0.005, 0, -0.022]],
+    fuller: [[0.02, 0.008], [0.14, 0.035, 0.2, -0.05], [0.13, 0.018, 0.02, 0.003]] },
+  m9: { handle: 0.14, guard: 0.095, blade: [[0, -0.028], [0.23, -0.028], [0.28, -0.022, 0.31, 0.012], [0.23, 0.014], [0.2, 0.03],
+    [0.17, 0.03], [0.16, 0.017], [0.145, 0.03], [0.13, 0.017], [0.115, 0.03], [0.1, 0.017], [0.085, 0.03], [0, 0.028]],
+    fuller: [[0.02, -0.004], [0.2, -0.004], [0.22, 0.003], [0.02, 0.005]] },
+  sting: { handle: 0.12, guard: 0.07, blade: [[0, -0.026], [0.09, -0.04, 0.22, 0], [0.09, 0.04, 0, 0.026]],
+    fuller: [[0.02, -0.003], [0.15, 0], [0.02, 0.003]] },
+  kunai: { handle: 0.13, ring: 0.16, blade: [[0, -0.012], [0.07, -0.042], [0.26, 0], [0.07, 0.042], [0, 0.012]],
+    fuller: [[0.03, 0], [0.07, -0.007], [0.2, 0], [0.07, 0.007]] },
+  tanto: { handle: 0.15, guard: 0.065, blade: [[0, -0.024], [0.23, -0.024], [0.31, 0.024], [0, 0.022]],
+    fuller: [[0.02, 0.004], [0.22, 0.004], [0.23, 0.01], [0.02, 0.01]] },
+  kukri: { handle: 0.14, guard: 0.055, blade: [[0, -0.02], [0, 0.018], [0.1, 0.055, 0.19, 0.035], [0.28, 0.01, 0.31, -0.085],
+    [0.23, -0.045, 0.12, -0.046], [0.05, -0.04, 0, -0.02]], fuller: [[0.03, 0], [0.13, 0.025, 0.23, -0.008], [0.14, 0.012, 0.03, -0.007]] },
+  stiletto: { handle: 0.14, guard: 0.095, blade: [[0, -0.014], [0.27, -0.005], [0.34, 0], [0.27, 0.005], [0, 0.014]],
+    fuller: [[0.02, -0.0015], [0.27, 0], [0.02, 0.0015]] },
+  mantis: { handle: 0.14, ring: 0.165, blade: [[0, -0.025], [0, 0.02], [0.06, 0.13, 0.27, 0.07], [0.14, 0.06, 0.1, 0], [0.06, -0.025, 0, -0.025]],
+    fuller: [[0.02, 0.008], [0.08, 0.085, 0.2, 0.077], [0.09, 0.07, 0.02, 0]] },
+  jkommando: { handle: 0.15, guard: 0.06, blade: [[0, -0.028], [0.18, -0.028], [0.25, -0.02, 0.27, 0.036], [0.2, 0.02, 0, 0.028]],
+    fuller: [[0.02, -0.006], [0.18, -0.006], [0.19, 0.002], [0.02, 0.002]] },
+};
+
+function buildKnife(body: THREE.Group, id: KnifeId, paint: THREE.Material): void {
+  const k = KNIVES[id] ?? KNIVES.m9!;
+  knifeBlade(body, paint, k.blade, k.fuller);
+  knifeHandle(body, k.handle);
+  if (k.guard) add(body, new THREE.CylinderGeometry(0.5, 0.5, 0.012, 24), brightSteel(), 0, 0, 0.004, Math.PI / 2)
+    .scale.set(0.03, 1, k.guard);
+  if (id === 'm9') add(body, new THREE.TorusGeometry(0.017, 0.005, 10, 24), brightSteel(), 0, 0.06, 0.004);
+  // кольцо на конце рукояти (ниже оси у керамбита и мантиса — туда продет палец)
+  if (k.ring) add(body, new THREE.TorusGeometry(0.03, 0.008, 10, 28), brightSteel(), 0, id === 'kunai' ? 0 : -0.035, k.ring)
+    .rotation.y = Math.PI / 2;
+}
+
 function buildWeapon(id: WeaponId, stickers: string[] = []): Model {
   const group = new THREE.Group();
   /** всё оружие; у ножей потом переносится в узел вращения */
@@ -871,51 +984,32 @@ function buildWeapon(id: WeaponId, stickers: string[] = []): Model {
       }
       break;
     }
-    case 'butterfly':
+    case 'butterfly': {
       const edge = new THREE.Group();
-      add(edge, polygon([[0, -0.022], [0.2, -0.022], [0.27, 0.005], [0.2, 0.022], [0, 0.022]]), paint);
+      knifeBlade(edge, paint, [[0, -0.018], [0.17, -0.02], [0.23, -0.02, 0.27, 0.012], [0.2, 0.02], [0, 0.018]], [[0.03, 0.002], [0.17, 0.002], [0.17, 0.008], [0.03, 0.008]]);
       body.add(edge);
-      // handles: [0] — в ладони, [1] — свободная рукоять, [2] — клинок; все на шарнире у основания клинка
       for (const side of [-1, 1]) {
         const pivot = new THREE.Group();
-        add(pivot, box(0.02, 0.018, 0.19), dark, 0, side * 0.016, 0.095);
-        add(pivot, box(0.024, 0.008, 0.13), paint, 0, side * 0.016, 0.095);
-        add(pivot, box(0.028, 0.022, 0.02), steel, 0, side * 0.016, 0.19);
+        const half = new THREE.Shape();
+        half.moveTo(0, -0.008);
+        half.lineTo(-0.19, -0.01);
+        half.quadraticCurveTo(-0.205, 0, -0.19, 0.01);
+        half.lineTo(0, 0.008);
+        for (let i = 0; i < 4; i++) half.holes.push(new THREE.Path().absarc(-0.045 - i * 0.036, 0, 0.005, 0, Math.PI * 2, true));
+        add(pivot, extrude(half, 0.01, 0.002), paint, 0, side * 0.012, 0);
+        for (const z of [0.012, 0.18]) add(pivot, cyl(0.004, 0.022), steel, 0, side * 0.012, z).rotation.z = Math.PI / 2;
         body.add(pivot);
         handles.push(pivot);
       }
       handles.push(edge);
       break;
-    case 'karambit': {
-      add(body, blade((s) => {
-        s.moveTo(0, 0.025);
-        s.quadraticCurveTo(0.17, 0.07, 0.23, -0.11);
-        s.quadraticCurveTo(0.12, 0.005, 0, -0.022);
-      }), paint);
-      add(body, box(0.032, 0.048, 0.08), dark, 0, 0, 0.04);
-      add(body, box(0.03, 0.044, 0.07), dark, 0, -0.012, 0.105, 0.3);
-      add(body, new THREE.TorusGeometry(0.034, 0.01, 8, 20), steel, 0, -0.035, 0.17).rotation.y = Math.PI / 2;
-      break;
     }
-    case 'm9':
-      add(body, polygon([[0, -0.028], [0.23, -0.028], [0.3, 0.012], [0.22, 0.012], [0.19, 0.03],
-        [0.15, 0.03], [0.135, 0.018], [0.12, 0.03], [0.105, 0.018], [0.09, 0.03], [0, 0.03]]), paint);
-      add(body, box(0.03, 0.095, 0.018), steel, 0, 0.004, 0.008);
-      add(body, new THREE.TorusGeometry(0.018, 0.005, 6, 14), steel, 0, 0.062, 0.008);
-      add(body, new THREE.CylinderGeometry(0.022, 0.022, 0.13, 10), dark, 0, 0, 0.08, Math.PI / 2);
-      break;
-    case 'sting':
-      add(body, polygon([[0, -0.018], [0.32, 0], [0, 0.018]]), paint);
-      add(body, box(0.025, 0.08, 0.015), steel);
-      add(body, new THREE.CylinderGeometry(0.018, 0.022, 0.13, 8), dark, 0, 0, 0.07, Math.PI / 2);
-      add(body, new THREE.SphereGeometry(0.025, 10, 8), steel, 0, 0, 0.15);
-      break;
     case 'daggers':
       for (let hand = 0; hand < 2; hand++) {
         const dagger = new THREE.Group();
-        add(dagger, polygon([[0, -0.035], [0.08, -0.02], [0.17, 0], [0.08, 0.02], [0, 0.035]]), paint);
-        add(dagger, box(0.02, 0.025, 0.05), steel, 0, 0, 0.02);
-        add(dagger, box(0.1, 0.03, 0.03), dark, 0, 0, 0.055);
+        knifeBlade(dagger, paint, [[0, -0.018], [0.06, -0.034], [0.18, 0], [0.06, 0.034], [0, 0.018]], [[0.02, -0.002], [0.12, 0], [0.02, 0.002]]);
+        add(dagger, soft(0.026, 0.07, 0.016, 0.006), steel, 0, 0, 0.004);
+        knifeHandle(dagger, 0.1);
         const spin = new THREE.Group();
         spin.position.z = 0.055;
         dagger.position.z = -0.055;
@@ -923,51 +1017,11 @@ function buildWeapon(id: WeaponId, stickers: string[] = []): Model {
         spins.push(spin);
       }
       break;
-    case 'jkommando':
-      add(body, polygon([[0, -0.028], [0.19, -0.028], [0.26, 0.032], [0, 0.028]]), paint);
-      add(body, box(0.032, 0.056, 0.15), dark, 0, -0.004, 0.075);
-      add(body, box(0.036, 0.018, 0.1), paint, 0, -0.004, 0.08);
-      break;
-    case 'mantis':
-      add(body, blade((s) => {
-        s.moveTo(0, 0.02);
-        s.quadraticCurveTo(0.06, 0.13, 0.27, 0.07);
-        s.quadraticCurveTo(0.14, 0.06, 0.1, 0);
-        s.lineTo(0, -0.025);
-      }), paint);
-      add(body, box(0.03, 0.045, 0.14), dark, 0, -0.012, 0.07, 0.15);
-      add(body, new THREE.TorusGeometry(0.028, 0.009, 8, 18), paint, 0, -0.035, 0.165).rotation.y = Math.PI / 2;
-      break;
-    case 'kunai':
-      add(body, polygon([[0, -0.012], [0.06, -0.038], [0.25, 0], [0.06, 0.038], [0, 0.012]]), paint);
-      add(body, new THREE.CylinderGeometry(0.016, 0.016, 0.12, 8), dark, 0, 0, 0.065, Math.PI / 2);
-      add(body, new THREE.CylinderGeometry(0.018, 0.018, 0.035, 8), paint, 0, 0, 0.07, Math.PI / 2);
-      add(body, new THREE.TorusGeometry(0.03, 0.008, 8, 20), steel, 0, 0, 0.16).rotation.y = Math.PI / 2;
-      break;
-    case 'tanto':
-      add(body, polygon([[0, -0.022], [0.24, -0.022], [0.3, 0.024], [0, 0.022]]), paint);
-      add(body, new THREE.CylinderGeometry(0.038, 0.038, 0.012, 12), steel, 0, 0, 0.005, Math.PI / 2);
-      add(body, box(0.028, 0.042, 0.16), dark, 0, 0, 0.09);
-      add(body, box(0.032, 0.046, 0.03), paint, 0, 0, 0.155);
-      break;
-    case 'kukri':
-      add(body, blade((s) => {
-        s.moveTo(0, 0.018);
-        s.quadraticCurveTo(0.1, 0.055, 0.19, 0.035);
-        s.quadraticCurveTo(0.28, 0.01, 0.31, -0.085);
-        s.quadraticCurveTo(0.23, -0.045, 0.12, -0.046);
-        s.quadraticCurveTo(0.05, -0.04, 0, -0.02);
-      }), paint);
-      add(body, box(0.03, 0.044, 0.14), dark, 0, -0.005, 0.07, 0.1);
-      add(body, box(0.036, 0.056, 0.022), steel, 0, -0.012, 0.145, 0.1);
-      break;
-    case 'stiletto':
-      add(body, polygon([[0, -0.013], [0.28, -0.004], [0.33, 0], [0.28, 0.004], [0, 0.013]]), paint);
-      add(body, box(0.02, 0.085, 0.012), steel);
-      add(body, new THREE.CylinderGeometry(0.015, 0.018, 0.14, 8), dark, 0, 0, 0.075, Math.PI / 2);
-      add(body, new THREE.CylinderGeometry(0.019, 0.019, 0.03, 8), paint, 0, 0, 0.14, Math.PI / 2);
-      break;
     default: {
+      if (melee) {
+        buildKnife(body, id as KnifeId, paint);
+        break;
+      }
       const [len, barrel, magazine, stock, scope] = GUNS[id as GunId];
       const slot = WEAPONS[id].slot;
       const pistol = slot === 'pistol';
@@ -1205,16 +1259,16 @@ function buildArm({ hand, radius, turn, trigger, pose }: ArmSpec): THREE.Group {
 
   // запястье, ремешок и предплечье: локоть всегда уходит вниз, назад и в свою сторону
   const wrist = new THREE.Vector3(hand * (radius + 0.012), -0.034, 0.03).applyQuaternion(turn);
-  const elbow = wrist.clone().add(new THREE.Vector3(hand * 0.11, -0.16, 0.3));
+  const elbow = wrist.clone().add(new THREE.Vector3(hand * 0.08, -0.17, 0.11));
   const at = (k: number) => wrist.clone().lerp(elbow, k);
   limb(arm, skinPaint, new THREE.Vector3(hand * (radius + 0.012), -0.012, 0.012).applyQuaternion(turn), at(0.08), 0.029);
   limb(arm, leather, at(0.07), at(0.17), 0.033, 0.035);
   limb(arm, accent, at(0.105), at(0.125), 0.0355, 0.036);
   const buckle = at(0.115);
   add(arm, soft(0.018, 0.012, 0.022), brightSteel(), buckle.x - hand * 0.028, buckle.y + 0.024, buckle.z);
-  limb(arm, sleeve, at(0.16), at(1), 0.037, 0.056);
+  limb(arm, sleeve, at(0.16), at(1), 0.034, 0.042);
   limb(arm, sleeve, at(0.17), at(0.25), 0.041, 0.043); // манжета
-  limb(arm, sleeve, at(0.62), at(0.68), 0.052, 0.053); // складка
+  limb(arm, sleeve, at(0.62), at(0.68), 0.04, 0.041); // складка
   return arm;
 }
 
@@ -1294,16 +1348,20 @@ function buildViewModel(): void {
     rightArm = buildArm({ hand: 1, radius: 0.029, turn: turnX(-0.25), trigger: true });
     rightRest.set(0, -0.09, 0.062);
   }
-  leftArm = id === 'kunai'
-    ? buildArm({ hand: -1, radius: 0.03, turn: turnX(-0.9), pose: 'relaxed' })
+  const free = w.melee || w.slot === 'pistol';
+  leftArm = free
+    ? buildArm({ hand: -1, radius: 0.028, turn: turnX(-0.9), pose: 'relaxed' })
     : buildArm({ hand: -1, radius: 0.042, turn: UNDER });
-  // у пистолетов и ножей левая рука ждёт под экраном
-  if (id === 'kunai') leftRest.set(-0.37, -0.02, 0.01);
-  else if (w.melee || w.slot === 'pistol') leftRest.copy(HIDDEN_HAND);
+  // общий узел: ставит правый кулак в (0.22, -0.20, -0.36), анимации внутри не смещаются
+  const rig = new THREE.Group();
+  rig.position.set(0, -0.02, 0.09).sub(rightRest);
+  // свободная левая рука: (-0.24, -0.22, -0.38) от камеры
+  if (free) leftRest.set(-0.46, -0.04, 0.07).sub(rig.position);
   else leftRest.set(0, -0.004, Math.max(-0.22, 0.17 - (GUNS[id as GunId]?.[0] ?? 0.5)));
   rightArm.position.copy(rightRest);
   leftArm.position.copy(leftRest);
-  viewModel.add(model.group, rightArm, leftArm);
+  rig.add(model.group, rightArm, leftArm);
+  viewModel.add(rig);
 }
 
 // ---------- агент в лобби ----------
