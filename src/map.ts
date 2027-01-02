@@ -22,7 +22,7 @@ const HALF = 30;
 const CELL = 1.25;
 const GRID = Math.ceil((HALF * 2) / CELL);
 
-type Pattern = 'brick' | 'stone' | 'planks' | 'metal' | 'concrete' | 'crate' | 'logs' | 'ice' | 'panel' | 'noise' | 'tiles';
+type Pattern = 'brick' | 'stone' | 'planks' | 'metal' | 'concrete' | 'crate' | 'logs' | 'ice' | 'panel' | 'noise' | 'tiles' | 'grass' | 'snow';
 
 /** Рисуем в координатах 128×128, реальный размер зависит от детализации */
 function texture(size: number, base: string, draw: (g: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
@@ -37,6 +37,12 @@ function texture(size: number, base: string, draw: (g: CanvasRenderingContext2D)
     g.fillRect(Math.random() * 128, Math.random() * 128, 2, 2);
   }
   draw(g);
+  // мягкий свет сверху и тень снизу дают объём
+  const shade = g.createLinearGradient(0, 0, 0, 128);
+  shade.addColorStop(0, 'rgba(255,245,210,.14)');
+  shade.addColorStop(1, 'rgba(40,10,70,.14)');
+  g.fillStyle = shade;
+  g.fillRect(0, 0, 128, 128);
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.colorSpace = THREE.SRGBColorSpace;
@@ -53,7 +59,59 @@ function drawPattern(g: CanvasRenderingContext2D, pattern: Pattern, line: string
     g.lineTo(x2, y2);
     g.stroke();
   };
+  const r = (n: number) => Math.random() * n;
+  const tint = (x: number, y: number, w: number, h: number) => {
+    g.fillStyle = `hsla(${Math.random() < 0.5 ? 15 : 48},95%,${35 + r(40)}%,${0.08 + r(0.2)})`;
+    g.fillRect(x, y, w, h);
+    g.fillStyle = line;
+  };
+  if (pattern === 'brick') {
+    for (let y = 0; y < 4; y++) for (let x = y % 2 ? -32 : 0; x < 128; x += 64) tint(x, y * 32, 64, 32);
+  } else if (pattern === 'tiles') {
+    for (let y = 0; y < 128; y += 32) for (let x = 0; x < 128; x += 32) tint(x, y, 32, 32);
+  } else if (pattern === 'stone') {
+    for (let y = 0; y < 3; y++) for (let x = 0; x < 128; x += 43) tint(x, y * 43, 43, 43);
+  } else if (pattern === 'planks' || pattern === 'crate' || pattern === 'logs') {
+    for (let x = 0; x < 128; x += 21) tint(x, 0, 21, 128);
+    g.lineWidth = 1;
+    g.globalAlpha = 0.45;
+    for (let i = 0; i < 40; i++) {
+      const x = r(128);
+      const y = r(128);
+      if (pattern === 'logs') seg(x, y, x + 10 + r(25), y + r(2));
+      else seg(x, y, x + r(2), y + 10 + r(25));
+    }
+    g.globalAlpha = 1;
+    g.lineWidth = 3;
+  } else if (pattern === 'concrete' || pattern === 'metal' || pattern === 'panel') {
+    for (let i = 0; i < 14; i++) {
+      g.fillStyle = i % 2 ? 'rgba(255,255,255,.09)' : 'rgba(60,35,20,.1)';
+      g.beginPath();
+      g.arc(r(128), r(128), 4 + r(18), 0, Math.PI * 2);
+      g.fill();
+    }
+    g.fillStyle = line;
+  }
   switch (pattern) {
+    case 'grass':
+      g.lineWidth = 1.5;
+      for (let i = 0; i < 650; i++) {
+        const x = r(128);
+        const y = r(128);
+        g.strokeStyle = `hsl(${80 + r(55)},75%,${28 + r(35)}%)`;
+        seg(x, y, x + r(4) - 2, y - 3 - r(5));
+      }
+      for (let i = 0; i < 14; i++) {
+        g.fillStyle = ['#ffe83d', '#ffffff', '#ff6fa8'][i % 3];
+        g.fillRect(r(126), r(126), 2, 2);
+      }
+      break;
+    case 'snow':
+      for (let i = 0; i < 160; i++) {
+        g.fillStyle = i % 3 ? '#ffffff' : 'rgba(110,175,255,.35)';
+        g.fillRect(r(126), r(126), 1 + r(2), 1 + r(2));
+      }
+      break;
     case 'brick':
       for (let y = 0; y < 4; y++) {
         seg(0, y * 32, 128, y * 32);
@@ -179,8 +237,8 @@ const barrels = (k: Kit, list: [number, number][], colors: number[]) =>
 // Свободными остаются: спавны (|x| ≤ 10, |z| от 23 до 28) и круги точек A/B.
 const THEMES: Theme[] = [
   {
-    name: 'Sandstone', sky: 0xe8c895, wallHeight: 6,
-    floor: surf('#d8bd8a', '#c4a672', 'noise'), wall: surf('#cfa76d', '#8a6238', 'brick'),
+    name: 'Sandstone', sky: 0xbfe4ff, wallHeight: 6,
+    floor: surf('#f2c66d', '#d99a3d', 'noise'), wall: surf('#e8934a', '#fff0c8', 'brick'),
     light: [0xfff1d6, 0x8a6a45, 1.8, 0xffe2b0, 1.4],
     sites: [[-20, -16], [20, -16]],
     build(k) {
@@ -201,8 +259,8 @@ const THEMES: Theme[] = [
     },
   },
   {
-    name: 'Province', sky: 0xa9d4f5, wallHeight: 5,
-    floor: surf('#8f9a6a', '#77824f', 'noise'), wall: surf('#b8b0a0', '#6f685c', 'stone'),
+    name: 'Province', sky: 0xbde6ff, wallHeight: 5,
+    floor: surf('#5fbf3a', '#3f9a2a', 'grass'), wall: surf('#d8c3a0', '#7a5a48', 'stone'),
     light: [0xeaf6ff, 0x586040, 1.9, 0xfff6dd, 1.3],
     sites: [[-19, -17], [19, -15]],
     build(k) {
@@ -228,8 +286,8 @@ const THEMES: Theme[] = [
     },
   },
   {
-    name: 'Rust', sky: 0xd9824a, wallHeight: 4,
-    floor: surf('#8a6248', '#6d4a34', 'noise'), wall: surf('#7a4a34', '#4d2a1c', 'metal'),
+    name: 'Rust', sky: 0xffa45c, wallHeight: 4,
+    floor: surf('#b8663a', '#8f4524', 'noise'), wall: surf('#c2502e', '#7a2412', 'metal'),
     light: [0xffc89a, 0x4a2a1c, 1.7, 0xff9a4a, 1.6],
     sites: [[-19, -18], [19, -18]],
     build(k) {
@@ -250,8 +308,8 @@ const THEMES: Theme[] = [
     },
   },
   {
-    name: 'Dune', sky: 0xf7dfae, wallHeight: 3,
-    floor: surf('#ecc57c', '#d9ad62', 'noise'), wall: surf('#d9a860', '#b78640', 'stone'),
+    name: 'Dune', sky: 0xffe3a8, wallHeight: 3,
+    floor: surf('#ffcf62', '#eda83c', 'noise'), wall: surf('#f0a84a', '#b8651f', 'stone'),
     light: [0xfff8e0, 0xb08040, 2.1, 0xfff0c0, 1.5],
     sites: [[-18, -15], [18, -17]],
     build(k) {
@@ -278,8 +336,8 @@ const THEMES: Theme[] = [
     },
   },
   {
-    name: 'Hanami', sky: 0xffd6e2, wallHeight: 4,
-    floor: surf('#c9b9a6', '#a99884', 'tiles'), wall: surf('#f3ead8', '#5a2a24', 'panel'),
+    name: 'Hanami', sky: 0xffd0e4, wallHeight: 4,
+    floor: surf('#e8cfae', '#c49a78', 'tiles'), wall: surf('#fff3dc', '#c0283a', 'panel'),
     light: [0xfff0f4, 0x7a5a60, 1.9, 0xffd8c8, 1.2],
     sites: [[-19, -16], [19, -16]],
     build(k) {
@@ -309,8 +367,8 @@ const THEMES: Theme[] = [
     },
   },
   {
-    name: 'Prison', sky: 0x5f6670, wallHeight: 7,
-    floor: surf('#77797c', '#5c5e62', 'tiles'), wall: surf('#8e9095', '#5a5c61', 'concrete'),
+    name: 'Prison', sky: 0xbfe0ff, wallHeight: 7,
+    floor: surf('#8f9bb0', '#5d6a85', 'tiles'), wall: surf('#b9b4c8', '#5a4f78', 'concrete'),
     light: [0xd8e0ee, 0x303238, 1.7, 0xc8d4ff, 1],
     sites: [[-21, -17], [21, -17]],
     build(k) {
@@ -340,8 +398,8 @@ const THEMES: Theme[] = [
     },
   },
   {
-    name: 'Breeze', sky: 0x7fd4f0, wallHeight: 2.6,
-    floor: surf('#e9e4d2', '#c9c2aa', 'tiles'), wall: surf('#f6f3e8', '#c8bfa4', 'stone'),
+    name: 'Breeze', sky: 0xaeeaff, wallHeight: 2.6,
+    floor: surf('#fff0c4', '#e0bd7a', 'tiles'), wall: surf('#fffaf0', '#4ab8d8', 'stone'),
     light: [0xffffff, 0x4aa0a8, 2, 0xfff4d0, 1.3],
     sites: [[-19, -17], [19, -17]],
     build(k) {
@@ -369,8 +427,8 @@ const THEMES: Theme[] = [
     },
   },
   {
-    name: 'Winter Village', sky: 0xbccfe4, wallHeight: 3,
-    floor: surf('#eef4fb', '#d5e0ee', 'noise'), wall: surf('#7a543a', '#4a2f1e', 'logs'),
+    name: 'Winter Village', sky: 0xd6eaff, wallHeight: 3,
+    floor: surf('#f2f8ff', '#c8dcf5', 'snow'), wall: surf('#a8632f', '#57280f', 'logs'),
     light: [0xe4efff, 0x6a7890, 1.8, 0xfff0e0, 1],
     sites: [[-19, -16], [19, -16]],
     build(k) {
@@ -399,8 +457,8 @@ const THEMES: Theme[] = [
     },
   },
   {
-    name: 'Frosty Pyramid', sky: 0x152448, wallHeight: 5,
-    floor: surf('#a8cbe4', '#7ba6c8', 'ice'), wall: surf('#5f86ac', '#3a5a7c', 'stone'),
+    name: 'Frosty Pyramid', sky: 0x27428a, wallHeight: 5,
+    floor: surf('#a8dcff', '#4f9fe0', 'ice'), wall: surf('#4f8fd0', '#1f4f90', 'stone'),
     light: [0xa8d0ff, 0x1c2c50, 1.9, 0x90ffe0, 1.1],
     sites: [[-21, -18], [21, -18]],
     build(k) {
@@ -427,8 +485,8 @@ const THEMES: Theme[] = [
     },
   },
   {
-    name: 'Training Outside', sky: 0xbfe6ff, wallHeight: 3,
-    floor: surf('#6fa354', '#5a8a42', 'tiles'), wall: surf('#9aa0a8', '#5f656e', 'concrete'),
+    name: 'Training Outside', sky: 0xc8edff, wallHeight: 3,
+    floor: surf('#55c238', '#378f26', 'grass'), wall: surf('#c9ced8', '#4f6690', 'concrete'),
     light: [0xffffff, 0x4a6a38, 1.9, 0xffffff, 1.3],
     sites: [[-18, -16], [18, -16]],
     build(k) {
@@ -462,6 +520,98 @@ const THEMES: Theme[] = [
 let reshuffle: () => void = () => {};
 /** сменить карту на случайную другую; вызывается на старте матча */
 export const shuffleMap = (): void => reshuffle();
+
+/** цвет неба в зените; у горизонта — theme.sky */
+const ZENITH: Record<string, string> = {
+  Sandstone: '#1e7fe8', Province: '#1268e0', Rust: '#5a2a9a', Dune: '#148fe8', Hanami: '#5a9cf5',
+  Prison: '#1f6fd0', Breeze: '#0a6fe0', 'Winter Village': '#3a7fe0', 'Frosty Pyramid': '#050a2e',
+  'Training Outside': '#1a78ee',
+};
+const noRaycast = () => {};
+
+/** купол неба с облаками (ночью — со звёздами и сиянием) */
+function skyDome(horizon: number, zenith: string, night: boolean): THREE.Mesh {
+  const c = document.createElement('canvas');
+  c.width = 1024;
+  c.height = 512;
+  const g = c.getContext('2d')!;
+  const low = `#${horizon.toString(16).padStart(6, '0')}`;
+  const grad = g.createLinearGradient(0, 0, 0, 260);
+  grad.addColorStop(0, zenith);
+  grad.addColorStop(1, low);
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 1024, 512);
+  const puff = (x: number, y: number, r: number, color: string) => {
+    // копии по краям, чтобы не было шва
+    for (const dx of [-1024, 0, 1024]) {
+      const p = g.createRadialGradient(x + dx, y, 0, x + dx, y, r);
+      p.addColorStop(0, color);
+      p.addColorStop(0.6, color);
+      p.addColorStop(1, color.replace(/[\d.]+\)$/, '0)'));
+      g.fillStyle = p;
+      g.fillRect(x + dx - r, y - r, r * 2, r * 2);
+    }
+  };
+  if (night) {
+    for (let i = 0; i < 500; i++) {
+      g.fillStyle = '#ffffff';
+      g.fillRect(Math.random() * 1024, Math.random() * 220, 2, 2);
+    }
+    for (let x = 0; x < 1024; x += 16) {
+      puff(x, 150 + Math.sin((x / 1024) * Math.PI * 6) * 35, 40, 'rgba(60,255,180,.09)');
+    }
+  } else {
+    for (let i = 0; i < 16; i++) {
+      const x = Math.random() * 1024;
+      const y = 90 + Math.random() * 120;
+      const size = 16 + Math.random() * 20;
+      for (let j = 0; j < 7; j++) puff(x + (j - 3) * size * 0.8, y + 8, size, 'rgba(190,205,240,.45)');
+      for (let j = 0; j < 7; j++) {
+        puff(x + (j - 3) * size * 0.75, y - Math.random() * size * 0.7, size * 0.9, 'rgba(255,255,255,.8)');
+      }
+    }
+  }
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const mesh = new THREE.Mesh(
+    new THREE.SphereGeometry(140, 32, 16),
+    new THREE.MeshBasicMaterial({ map, side: THREE.BackSide, fog: false, depthWrite: false }),
+  );
+  mesh.renderOrder = -1;
+  mesh.raycast = noRaycast; // пули небо не задевают
+  return mesh;
+}
+
+/** граффити на внешней стене */
+function graffiti(word: string, color: string): THREE.Mesh {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 192;
+  const g = c.getContext('2d')!;
+  for (let i = 0; i < 40; i++) {
+    g.fillStyle = `hsla(${Math.random() * 360},95%,60%,.55)`;
+    g.beginPath();
+    g.arc(60 + Math.random() * 390, 40 + Math.random() * 110, 3 + Math.random() * 20, 0, Math.PI * 2);
+    g.fill();
+  }
+  g.font = 'italic 900 120px sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.lineJoin = 'round';
+  g.lineWidth = 18;
+  g.strokeStyle = '#1b1030';
+  g.strokeText(word, 256, 100, 470);
+  g.fillStyle = color;
+  g.fillText(word, 256, 100, 470);
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(6.4, 2.4),
+    new THREE.MeshLambertMaterial({ map, transparent: true }),
+  );
+  mesh.raycast = noRaycast;
+  return mesh;
+}
 
 export function buildMap(textureSize = 128): GameMap {
   const group = new THREE.Group();
@@ -520,7 +670,13 @@ export function buildMap(textureSize = 128): GameMap {
       mat: (s) => cached(`t${s.base}${s.pattern}`, () => new THREE.MeshLambertMaterial({
         map: texture(textureSize, s.base, (g) => drawPattern(g, s.pattern, s.line)),
       })),
-      flat: (color) => cached(`f${color}`, () => new THREE.MeshLambertMaterial({ color })),
+      flat: (color) => cached(`f${color}`, () => {
+        const m = new THREE.MeshLambertMaterial({ color });
+        const hsl = m.color.getHSL({ h: 0, s: 0, l: 0 });
+        // цветное делаем сочнее, серое не трогаем
+        if (hsl.s > 0.12) m.color.offsetHSL(0, 0.2, 0.03);
+        return m;
+      }),
       glow: (color) => cached(`g${color}`, () => new THREE.MeshBasicMaterial({ color })),
       box: (x, y, z, w, h, d, m) => {
         const geo = new THREE.BoxGeometry(w, h, d);
@@ -577,6 +733,23 @@ export function buildMap(textureSize = 128): GameMap {
     k.block(-HALF - 0.5, 0, 1, h, HALF * 2, wall);
     k.block(HALF + 0.5, 0, 1, h, HALF * 2, wall);
     theme.build(k);
+    group.add(skyDome(theme.sky, ZENITH[theme.name] ?? '#1e7fe8', theme.name === 'Frosty Pyramid'));
+    const tags: [string, string][] = [['RUSH B', '#ffd21f'], ['SO2', '#22e0ff'], ['GG WP', '#ff3d9a'], ['A SITE', '#7dff3a']];
+    const height = Math.min(2.4, h - 0.2);
+    tags.forEach(([word, color], i) => {
+      const art = graffiti(word, color);
+      art.scale.setScalar(height / 2.4);
+      const along = i % 2 ? 13 : -13;
+      const edge = HALF - 0.03;
+      if (i < 2) {
+        art.position.set(along, height / 2 + 0.1, i ? edge : -edge);
+        art.rotation.y = i ? Math.PI : 0;
+      } else {
+        art.position.set(i === 2 ? -edge : edge, height / 2 + 0.1, along);
+        art.rotation.y = i === 2 ? Math.PI / 2 : -Math.PI / 2;
+      }
+      group.add(art);
+    });
 
     // точки закладки
     theme.sites.forEach(([x, z], i) => {
