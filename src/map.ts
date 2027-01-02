@@ -17,7 +17,7 @@ export interface GameMap {
 }
 
 /** половина стороны арены */
-const HALF = 30;
+const HALF = 54; // арена 108×108 м, в 1.8 раза больше прежней
 /** клетка навигации */
 const CELL = 1.25;
 const GRID = Math.ceil((HALF * 2) / CELL);
@@ -193,6 +193,58 @@ interface Theme {
   light: [sky: number, ground: number, intensity: number, sun: number, sunIntensity: number];
   sites: [[number, number], [number, number]];
   build(k: Kit): void;
+}
+
+/** пленты одинаковы на всех картах */
+const SITES: [number, number][] = [[-32, -28], [32, -28]];
+
+/** общая тактическая планировка; T на юге (z > 0), CT на севере */
+function layout(k: Kit, wallS: Surface, height: number): void {
+  const wall = k.mat(wallS);
+  const h = Math.max(4.5, height);
+  const crate = surf('#9a6b3d', '#5d3d20', 'crate');
+  const seg = (x1: number, x2: number, z1: number, z2: number) =>
+    k.block((x1 + x2) / 2, (z1 + z2) / 2, Math.abs(x2 - x1), h, Math.abs(z2 - z1), wall);
+
+  // щиты у баз: прострела со спавна на спавн нет
+  for (const z of [-38, 38]) seg(-14, 14, z - 0.75, z + 0.75);
+  // мид: центральный блок, окна и перегородка перед вторым плентом
+  seg(-4.5, 4.5, 0, 7);
+  seg(-6, 6, -18.75, -17.25);
+  seg(-5, 5, 21.25, 22.75);
+  seg(-1.5, 1.5, -34, -23);
+
+  for (const s of [-1, 1]) {
+    // границы мида с проходами на шорт
+    seg(s * 16.25, s * 17.75, -16, -4);
+    seg(s * 16.25, s * 17.75, 4, 30);
+    // зигзаг лонга и туннеля
+    seg(s * 17.75, s * 38, 9.25, 10.75);
+    seg(s * 34, s * 54, -6.75, -5.25);
+
+    // плент: входы с юга (у края), с севера (у мида) и сбоку
+    seg(s * 23, s * 34, -19.75, -18.25);
+    seg(s * 39, s * 42, -19.75, -18.25);
+    seg(s * 29, s * 42, -38.75, -37.25);
+    seg(s * 41, s * 42.5, -37.25, -19.75);
+    seg(s * 22.25, s * 23.75, -37.25, -31);
+    seg(s * 22.25, s * 23.75, -25, -19.75);
+    for (const [dx, dz] of [[-5, -5], [5, 5]]) k.pillar(s * 32 + dx, -28 + dz, 0.9, h, wall);
+
+    // ящики и угловые укрытия
+    k.crates([
+      [s * 37, -31, 2.4], [s * 27, -24, 2.4], [s * 32, -34, 1.6], [s * 39.5, -22, 1.4],
+      [s * 46, 20, 2.4], [s * 43, 4, 1.6], [s * 50, -14, 2.4], [s * 24, 2, 1.6], [s * 29, -12, 2.4],
+      [s * 26, 22, 2.4], [s * 37, 32, 1.6], [s * 48, -32, 2.4], [s * 20, -30, 1.4],
+      [s * 13, 13, 1.6], [s * 9, -8, 2.4], [s * 13, -27, 1.4], [s * 20, 42, 2.4], [s * 20, -44, 2.4],
+    ], crate);
+    // Г-образные углы
+    seg(s * 44, s * 50, 31.25, 32.75);
+    seg(s * 44, s * 45.5, 32.75, 37);
+  }
+  // крыша туннеля B (без столкновений)
+  k.box(45, h + 0.2, -6, 18, 0.4, 20, wall);
+  k.box(28, h + 0.2, 10, 22, 0.4, 8, wall);
 }
 
 // ---------- общие декорации ----------
@@ -619,7 +671,7 @@ export function buildMap(textureSize = 128): GameMap {
   const covers: THREE.Vector3[] = [];
   const sites: BombSite[] = [];
   const spawnRow = (z: number) => [-8, -4, 0, 4, 8].map((x) => new THREE.Vector3(x, 0, z));
-  const spawns = { ally: spawnRow(26), enemy: spawnRow(-26) };
+  const spawns = { ally: spawnRow(47), enemy: spawnRow(-47) };
   const blockedCells = new Uint8Array(GRID * GRID);
   let wide: THREE.Box3[] = [];
   let current = -1;
@@ -722,7 +774,7 @@ export function buildMap(textureSize = 128): GameMap {
     const k = makeKit();
 
     const floorTex = texture(textureSize, theme.floor.base, (g) => drawPattern(g, theme.floor.pattern, theme.floor.line));
-    floorTex.repeat.set(16, 16);
+    floorTex.repeat.set(29, 29);
     k.deco(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rotateX(-Math.PI / 2),
       new THREE.MeshLambertMaterial({ map: floorTex }), 0, 0, 0);
 
@@ -732,7 +784,7 @@ export function buildMap(textureSize = 128): GameMap {
     k.block(0, HALF + 0.5, HALF * 2 + 2, h, 1, wall);
     k.block(-HALF - 0.5, 0, 1, h, HALF * 2, wall);
     k.block(HALF + 0.5, 0, 1, h, HALF * 2, wall);
-    theme.build(k);
+    layout(k, theme.wall, h);
     group.add(skyDome(theme.sky, ZENITH[theme.name] ?? '#1e7fe8', theme.name === 'Frosty Pyramid'));
     const tags: [string, string][] = [['RUSH B', '#ffd21f'], ['SO2', '#22e0ff'], ['GG WP', '#ff3d9a'], ['A SITE', '#7dff3a']];
     const height = Math.min(2.4, h - 0.2);
@@ -752,7 +804,7 @@ export function buildMap(textureSize = 128): GameMap {
     });
 
     // точки закладки
-    theme.sites.forEach(([x, z], i) => {
+    SITES.forEach(([x, z], i) => {
       const id = i ? 'B' : 'A';
       const mark = texture(textureSize, '#b9482f', (g) => {
         g.fillStyle = '#f3ead8';
