@@ -1100,6 +1100,9 @@ export class UI {
       const { elo, level, color } = this.eco.rank();
       $('lobby-faceit').innerHTML = faceitBadge(level, color, 30);
       this.modeScreen.querySelectorAll('.fc-mode').forEach((el) => {
+        // у каждой карточки свой рейтинг
+        const card = el.closest<HTMLElement>('[data-mode-id]')!.dataset.modeId as 'defuse' | 'allies' | 'duel';
+        const { elo, level, color } = this.eco.rank(card);
         el.innerHTML = `${faceitBadge(level, color, 26)}<span>${elo} ELO</span>`;
       });
     };
