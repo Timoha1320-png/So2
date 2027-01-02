@@ -1109,13 +1109,52 @@ export class UI {
   private craft(rarity: Rarity): void {
     // пока крутится рулетка, фрагменты не тратим
     if (this.spinning) return;
+    // eco.craft списывает фрагменты и сразу кладёт скин в инвентарь и в сохранение
     const result = this.eco.craft(rarity);
     if (!result) return;
+    const { item, skin } = result;
+    // прячем предмет до остановки ленты; в сохранении он остаётся на случай закрытия игры
+    const items = this.eco.data.items;
+    items.splice(items.indexOf(item), 1);
+    this.spinning = true;
+    this.render();
+
     const pool = CATALOG.filter((s) => s.rarity === rarity);
     const winIndex = 34;
     const strip = Array.from({ length: 40 }, (_, i) =>
-      (i === winIndex ? result.skin : pool[Math.floor(Math.random() * pool.length)]));
-    this.spin({ ...result, strip, winIndex });
+      (i === winIndex ? skin : pool[Math.floor(Math.random() * pool.length)]));
+    const roulette = $('roulette');
+    roulette.innerHTML =
+      `<div class="box case-screen">` +
+      `<header class="case-head"><h2 style="color:${RARITY_COLORS[rarity]}">Крафт: ${rarity}</h2></header>` +
+      `<section class="case-stage"><div class="case-slot"></div></section>` +
+      `<h3>Все возможные скины этой редкости</h3>` +
+      `<div class="grid case-grid">${pool.map((s) => card(s, '')).join('')}</div></div>`;
+    roulette.querySelector('.case-slot')!.replaceWith(this.reel);
+    // следующий открытый кейс заново заполнит ленту своими предметами
+    this.reelCase = '';
+    roulette.hidden = false;
+
+    const el = $('strip');
+    el.style.transition = 'none';
+    el.style.transform = 'translateX(0)';
+    el.innerHTML = strip.map((s, i) => this.reelItem(s, '', i === winIndex ? item.pattern : undefined)).join('');
+    void el.offsetWidth;
+    el.style.transition = '';
+    const jitter = (Math.random() - 0.5) * 110;
+    el.style.transform = `translateX(${this.reel.clientWidth / 2 - (winIndex * 156 + 75 + jitter)}px)`;
+
+    window.setTimeout(() => {
+      this.spinning = false;
+      this.eco.data.items.push(item);
+      // сохраняем и перерисовываем лобби уже с новым предметом
+      (this.eco as unknown as { commit(): void }).commit();
+      roulette.hidden = true;
+      this.revealModal.innerHTML =
+        `<div class="box"><h2>Награда</h2><div style="width:min(220px,100%)">${card(skin, '', item)}</div>` +
+        `<button data-close>Забрать</button></div>`;
+      this.revealModal.hidden = false;
+    }, 5100);
   }
 
   private openPicker(stickerUid: string): void {
