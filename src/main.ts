@@ -123,6 +123,15 @@ const score: Record<Team, number> = { ally: 0, enemy: 0 };
 let yaw = 0;
 let pitch = 0;
 let vy = 0;
+// ---------- присед ----------
+const EYE_STAND = 1.65;
+const EYE_CROUCH = 1.0;
+/** на этой высоте боты видят сидящего игрока */
+const CROUCH_HITBOX = 0.95;
+/** высота, на которую боты целятся в стоящего (см. eye() в bots.ts) */
+const BOT_AIM = 1.5;
+let isCrouching = false;
+let eyeHeight = EYE_STAND;
 let primary: WeaponId = 'akr';
 let cooldown = 0;
 let reloading = 0;
@@ -1719,6 +1728,8 @@ function spawn(a: Actor): void {
   if (mode === 'arms') a.weapon = armsWeapon(a);
   if (bot) { stunned.delete(bot); bot.spawn(at); return; }
   restock(player.alive);
+  standUp();
+  eyeHeight = EYE_STAND;
   player.pos.copy(at);
   player.hp = 100;
   player.alive = true;
@@ -1835,6 +1846,9 @@ function damage(
   attacker: Actor, victim: Actor, amount: number, flags: KillEvent['flags'] = {}, byGrenade = false,
 ): void {
   if (!playing || !victim.alive || freeze > 0 || roundOver > 0) return;
+  // бот замечает приседание с задержкой: пулю, пришедшую уже в укрытие, не засчитываем
+  if (victim === player && attacker !== player && isCrouching && !byGrenade
+    && !botMap.lineOfSight(attacker.pos.clone().setY(attacker.pos.y + BOT_AIM), player.pos.clone().setY(player.pos.y + BOT_AIM))) return;
   victim.hp -= amount;
   if (victim === player) ui.damageFlash();
   if (victim.hp > 0) return;
@@ -1883,9 +1897,21 @@ function smoked(a: THREE.Vector3, b: THREE.Vector3): boolean {
   return smokes.some((s) => s.age > 0.5 && s.age < SMOKE_TIME - 0.8
     && sight.closestPointToPoint(s.pos, true, closest).distanceTo(s.pos) < GRENADES.smoke.radius * 0.8);
 }
-/** та же карта (все свойства читаются из оригинала), но с учётом дыма */
+/** точка прицеливания по сидящему игроку опускается вместе с хитбоксом; остальные точки не меняются */
+function lowered(p: THREE.Vector3): THREE.Vector3 {
+  const isPlayer = isCrouching && p.x === player.pos.x && p.z === player.pos.z
+    && Math.abs(p.y - player.pos.y - BOT_AIM) < 0.01;
+  return isPlayer ? p.clone().setY(player.pos.y + CROUCH_HITBOX) : p;
+}
+/** та же карта (все свойства читаются из оригинала), но с учётом дыма и приседа */
 const botMap: typeof map = Object.create(map, {
-  lineOfSight: { value: (a: THREE.Vector3, b: THREE.Vector3) => map.lineOfSight(a, b) && !smoked(a, b) },
+  lineOfSight: {
+    value: (a: THREE.Vector3, b: THREE.Vector3) => {
+      const from = lowered(a);
+      const to = lowered(b);
+      return map.lineOfSight(from, to) && !smoked(from, to);
+    },
+  },
 });
 
 const world: BotWorld = {
@@ -1893,7 +1919,7 @@ const world: BotWorld = {
   actors,
   damage,
   tracer(from, to) {
-    tracer(from, to);
+    tracer(from, lowered(to));
     shotSound(0.5 / (1 + from.distanceTo(player.pos) * 0.12), 1200);
   },
   goal(bot) {
@@ -2179,7 +2205,7 @@ function flashBang(at: THREE.Vector3): void {
       stunned.set(b, GRENADES.flash.duration);
     }
   }
-  const eyes = player.pos.clone().setY(player.pos.y + 1.6);
+  const eyes = player.pos.clone().setY(player.pos.y + eyeHeight);
   const to = at.clone().sub(eyes);
   const facing = camera.getWorldDirection(new THREE.Vector3()).dot(to.clone().normalize());
   if (player.alive && to.length() < GRENADES.flash.radius && facing > 0.3 && botMap.lineOfSight(eyes, at)) blind = 2;
@@ -2294,7 +2320,8 @@ function shoot(): void {
   recoil = 1;
   charmSwing.vx += 3;
 
-  const spread = w.spread * (aiming && w.zoomFov ? 0.3 : w.slot === 'sniper' ? 12 : 1);
+  const spread = w.spread * (aiming && w.zoomFov ? 0.3 : w.slot === 'sniper' ? 12 : 1)
+    * (isCrouching ? 0.65 : 1);
   const jump = jumping;
   const noscope = w.slot === 'sniper' && !aiming;
   camera.updateMatrixWorld();
@@ -2357,6 +2384,7 @@ function onButton(id: string): void {
   if (id === 'btn-fire' || id === 'btn-fire-left') firePressed = true;
   if (!player.alive) return;
   if (id === 'btn-jump' && freeze <= 0 && player.pos.y <= map.groundHeight(player.pos, 0.35) + 0.01) {
+    standUp();
     vy = 6.2;
     jumping = true;
   }
@@ -2369,6 +2397,24 @@ function onButton(id: string): void {
   if (id === 'btn-inspect' && !nade && reloading <= 0 && !aiming) inspectTime = 0;
   if (id === 'btn-knife' && mode !== 'arms') setWeapon(WEAPONS[player.weapon].melee ? primary : eco.data.knife);
 }
+
+/** состояние и подсветку кнопки ведёт ui.ts, поэтому переключаем через саму кнопку */
+const toggleCrouch = (): void => {
+  $('btn-crouch').dispatchEvent(new PointerEvent('pointerdown', { cancelable: true }));
+};
+function standUp(): void {
+  if (ui.crouching) toggleCrouch();
+}
+window.addEventListener('so2-crouch', (e) => {
+  isCrouching = (e as CustomEvent<boolean>).detail;
+  if (isCrouching && jumping) standUp(); // в прыжке присесть нельзя
+});
+document.addEventListener('keydown', (e) => {
+  if (!playing || !player.alive || e.repeat || (e.target as HTMLElement).closest('input, select')) return;
+  if (e.code !== 'KeyC' && e.code !== 'ControlLeft' && e.code !== 'ControlRight') return;
+  e.preventDefault();
+  toggleCrouch();
+});
 
 const hud = $('hud');
 hud.addEventListener('touchstart', (e) => {
@@ -2482,15 +2528,17 @@ $('btn-exit').addEventListener('click', () => {
 function updatePlayer(dt: number): void {
   if (!player.alive) return;
   const speed = freeze > 0 ? 0 : aiming ? 2.5 : WEAPONS[player.weapon].melee ? 5.6 : 4.6;
+  const speedScale = isCrouching ? 0.55 : 1;
   const sin = Math.sin(yaw);
   const cos = Math.cos(yaw);
-  player.pos.x += (move.x * cos + move.y * sin) * speed * dt;
-  player.pos.z += (move.y * cos - move.x * sin) * speed * dt;
+  player.pos.x += (move.x * cos + move.y * sin) * speed * speedScale * dt;
+  player.pos.z += (move.y * cos - move.x * sin) * speed * speedScale * dt;
   map.collide(player.pos, 0.4);
 
   const walking = Math.min(1, Math.hypot(move.x, move.y)) * (speed > 0 && vy === 0 ? 1 : 0);
   bobAmount += (walking - bobAmount) * Math.min(1, dt * 8);
-  bobPhase += dt * speed * 2 * walking;
+  bobPhase += dt * speed * speedScale * 2 * walking;
+  eyeHeight += ((isCrouching ? EYE_CROUCH : EYE_STAND) - eyeHeight) * Math.min(1, dt * 12);
 
   vy -= 18 * dt;
   player.pos.y += vy * dt;
@@ -3002,7 +3050,7 @@ renderer.setAnimationLoop(() => {
     fov = 75;
   } else if (inMatch) {
     const bob = player.alive && !aiming ? Math.sin(bobPhase * 2) * 0.028 * bobAmount : 0;
-    camera.position.copy(player.pos).setY(player.pos.y + 1.6 + bob);
+    camera.position.copy(player.pos).setY(player.pos.y + eyeHeight + bob);
     camera.position.x += (Math.random() - 0.5) * shake * 0.12;
     camera.position.y += (Math.random() - 0.5) * shake * 0.12;
     camera.rotation.set(pitch, yaw, 0);
