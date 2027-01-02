@@ -284,7 +284,12 @@ let faceit = 0; // 0 — не соревновательный режим
 function applyFaceit(mode: GameMode): void {
   faceit = 0;
   skill = NORMAL;
-  if (!RANKED_MODES.includes(mode)) return;
+  if (!RANKED_MODES.includes(mode)) {
+    const level = localStorage.getItem('so2-difficulty');
+    if (level === 'easy') skill = EASY;
+    if (level === 'hard') skill = HARD;
+    return;
+  }
   let elo = ELO_START;
   try {
     // рейтинг именно выбранного режима
