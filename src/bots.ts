@@ -181,17 +181,54 @@ export const attackingTeam = (player: Side): Team => {
 /** слоты союзников: слот 2 в ряду спавна занимает игрок */
 export const allySlot = (i: number): number => (i < 2 ? i : i + 1);
 
-const LOADOUTS: Record<Side, WeaponId[]> = {
-  T: ['akr', 'akr', 'akr12', 'val', 'mac10'],
-  CT: ['m4', 'm4', 'm4a1', 'm16', 'mac10'],
+const PISTOLS: Record<Side, WeaponId[]> = {
+  T: ['g22', 'tec9', 'deagle'],
+  CT: ['usp', 'p350'],
 };
-export const botWeapon = (side: Side, mode: GameMode): WeaponId => {
+const LOADOUTS: Record<Side, WeaponId[]> = {
+  T: ['mac10', 'mp7', 'ump45', 'mallard', 'sm1014', 'akr', 'val', 'awm', 'm40'],
+  CT: ['mp5', 'mp7', 'ump45', 'sm1014', 'spas', 'm4', 'm4a1', 'famas', 'awm', 'm40'],
+};
+
+/** вызывается для каждого бота отдельно, каждый раунд заново */
+export const botWeapon = (side: Side, mode: GameMode, pistolRound = false): WeaponId => {
   applyFaceit(mode);
-  // снайпер иногда встречается только там, где нет закупки по раундам
-  if (mode === 'tdm' && Math.random() < 0.1) return 'awm';
-  const list = LOADOUTS[side];
+  const list = (pistolRound ? PISTOLS : LOADOUTS)[side];
   return list[Math.floor(Math.random() * list.length)];
 };
+
+// ---------- компактная арена для дуэли ----------
+const DUEL_SCALE = 1 / 1.5;
+let baseSpawns: THREE.Vector3[][] | undefined;
+let basePath: GameMap['findPath'] | undefined;
+
+/**
+ * Вызывать сразу после смены карты (attackingTeam): коллайдеры, укрытия и точки тогда свежие.
+ * Высота не меняется, поэтому за ящиками по-прежнему можно прятаться.
+ */
+export function fitArena(map: GameMap, mode: GameMode): void {
+  const k = mode === 'duel' ? DUEL_SCALE : 1;
+  const rows = [map.spawns.ally, map.spawns.enemy];
+  baseSpawns ??= rows.map((row) => row.map((p) => p.clone()));
+  rows.forEach((row, i) => row.forEach((p, j) => p.set(baseSpawns![i][j].x * k, 0, baseSpawns![i][j].z * k)));
+
+  map.group.scale.set(k, 1, k);
+  map.group.updateMatrixWorld(true);
+  const squeeze = (p: THREE.Vector3): void => { p.x *= k; p.z *= k; };
+  for (const box of map.colliders) { squeeze(box.min); squeeze(box.max); }
+  map.covers.forEach(squeeze);
+  for (const site of map.sites) { squeeze(site.center); site.radius *= k; }
+
+  // сетка путей построена по большой карте: ищем в её координатах и сжимаем ответ
+  basePath ??= map.findPath;
+  const find = basePath;
+  const grow = (p: THREE.Vector3): THREE.Vector3 => new THREE.Vector3(p.x / k, p.y, p.z / k);
+  map.findPath = k === 1 ? find : (from, to) => find(grow(from), grow(to)).map((p) => {
+    squeeze(p);
+    return p;
+  });
+}
+
 
 // ---------- сложность (под телефон) ----------
 export const BOT_SKILL = {
@@ -244,7 +281,9 @@ function applyFaceit(mode: GameMode): void {
   if (!RANKED_MODES.includes(mode)) return;
   let elo = ELO_START;
   try {
-    elo = Number(JSON.parse(localStorage.getItem('barkhan-save-v1') ?? '{}').elo) || ELO_START;
+    // рейтинг именно выбранного режима
+    const save = JSON.parse(localStorage.getItem('barkhan-save-v1') ?? '{}');
+    elo = Number(save.ratings?.[mode]?.elo ?? save.elo) || ELO_START;
   } catch { /* нет сохранения */ }
   faceit = faceitLevel(elo);
   skill = faceit >= 9 ? PRO : faceit >= 6 ? HARD : faceit >= 4 ? MEDIUM : EASY;
@@ -279,7 +318,7 @@ export function botGoal(bot: Bot, plan: BotPlan): THREE.Vector3 | null {
     // пара расходится по двум флангам и сходится в центре
     const lane = bot.index % 2 ? 11 : -11;
     const depth = bot.side === 'T' ? 2 : -1;
-    return new THREE.Vector3(lane, 0, depth);
+    return new THREE.Vector3(lane * DUEL_SCALE, 0, depth * DUEL_SCALE);
   }
   if (mode !== 'defuse' && mode !== 'allies') return null;
 
