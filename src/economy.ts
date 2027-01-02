@@ -1,11 +1,13 @@
 import {
   CHARMS, CRAFT_COST, CROSSHAIR_COLORS, DISMANTLE_YIELD, FRAGMENT_PRICES, GLOVE_NAMES, GRENADES, HUD_BUTTONS, LAYOUT_SCALE,
   MARKET_RULES, MAX_STICKER_SLOTS, RARITIES, RARITY_COLORS, WEAPONS, emptyStats,
+  AVATARS, FRAMES, NICKNAME_MAX, SEASONS,
 } from './types';
 import type {
   ButtonLayout, CaseDef, CaseResult, CharmId, Crosshair, Currency, GloveModel, GrenadeId, Headgear, HudButtonId, HudLayout,
   Item, ItemKind, KnifeId, LevelInfo, MarketLot, MarketState, PassStatus, PatternStyle, PlayerStats, PromoResult, Quality,
   Rarity, Reward, SaveData, Settings, Side, Skin, WeaponId,
+  AvatarId, FrameId, PlayerProfile, SeasonId, SeasonProgress,
 } from './types';
 
 const KEY = 'barkhan-save-v1'; // ключ не меняем, чтобы не потерять прогресс
@@ -307,6 +309,53 @@ export const CATALOG: Skin[] = [
   ...GRENADE_SKINS, ...NAMELESS_CT, ...NAMELESS_T, ...NAMELESS_ANY, ...NAMELESS_KNIVES,
 ];
 
+// ----- LIMITED: только из Battle Pass, в CATALOG не входят (нет в кейсах, крафте, наборах и кодах) -----
+const limited = (season: SeasonId, weapon: WeaponId, row: Row): Skin =>
+  ({ ...weapons(weapon, row)[0], limited: season });
+
+/** guns: free 25, gold 12, 24, 36; knives: free 45, gold 44 и (сезоны 2–3) gold 45 */
+const LIMITED: Record<SeasonId, { guns: Skin[]; knives: Skin[] }> = {
+  1: {
+    guns: [
+      limited(1, 'awm', ['lim-blizzard', 'Blizzard King', 'Arcane', '#0c4a6e', '#e0f2fe', '#ffffff', 'dragon', true]),
+      limited(1, 'akr', ['lim-northern', 'Northern Lights', 'Legendary', '#022c22', '#34d399', '#a78bfa', 'gradient', true]),
+      limited(1, 'm4a1', ['lim-snowfall', 'Snowfall', 'Legendary', '#e2e8f0', '#38bdf8', '#ffffff', 'neon', true]),
+      limited(1, 'deagle', ['lim-icecrown', 'Ice Crown', 'Arcane', '#1e3a8a', '#bae6fd', '#fde68a', 'gold']),
+    ],
+    knives: [
+      limited(1, 'butterfly', ['lim-frostbloom', 'Frost Bloom', 'Arcane', '#0e7490', '#f0f9ff', '#f9a8d4', 'gradient', true]),
+      limited(1, 'karambit', ['lim-polarcrown', 'Polar Crown', 'Nameless', '#082f49', '#7dd3fc', '#fffbeb', 'dragon', true]),
+    ],
+  },
+  2: {
+    guns: [
+      limited(2, 'mp7', ['lim-glitch', 'Glitch', 'Arcane', '#0b0221', '#22d3ee', '#ff2bd6', 'neon', true]),
+      limited(2, 'usp', ['lim-netrunner', 'Netrunner', 'Legendary', '#03140a', '#22c55e', '#67e8f9', 'neon', true]),
+      limited(2, 'm4', ['lim-syndicate', 'Syndicate Boss', 'Legendary', '#18181b', '#dc2626', '#fbbf24', 'carbon', true]),
+      limited(2, 'akr12', ['lim-mainframe', 'Mainframe', 'Arcane', '#1e1b4b', '#f0abfc', '#fde047', 'neon', true]),
+    ],
+    knives: [
+      limited(2, 'mantis', ['lim-chrome', 'Chrome Reaper', 'Arcane', '#111827', '#e5e7eb', '#22d3ee', 'neon', true]),
+      limited(2, 'kunai', ['lim-datablade', 'Data Blade', 'Arcane', '#2e1065', '#a855f7', '#a3e635', 'neon', true]),
+      limited(2, 'butterfly', ['lim-overclock', 'Overclock', 'Nameless', '#12002b', '#ff2bd6', '#00ffd5', 'neon', true]),
+    ],
+  },
+  3: {
+    guns: [
+      limited(3, 'fiveseven', ['lim-jade', 'Jade Scale', 'Legendary', '#022c22', '#10b981', '#fde68a', 'dragon', true]),
+      limited(3, 'famas', ['lim-dynasty', 'Dynasty', 'Legendary', '#7f1d1d', '#fbbf24', '#fffbeb', 'gold']),
+      limited(3, 'akr', ['lim-emperor', 'Emperor', 'Nameless', '#450a0a', '#fbbf24', '#ef4444', 'dragon', true]),
+      limited(3, 'awm', ['lim-celestial', 'Celestial Wyrm', 'Nameless', '#0c1445', '#fde047', '#f43f5e', 'dragon', true]),
+    ],
+    knives: [
+      limited(3, 'kukri', ['lim-fang', 'Dragon Fang', 'Arcane', '#1c0500', '#f97316', '#fde047', 'dragon', true]),
+      limited(3, 'tanto', ['lim-shogun', 'Imperial Guard', 'Arcane', '#422006', '#ef4444', '#fde68a', 'gold']),
+      limited(3, 'karambit', ['lim-throne', 'Dragon Throne', 'Nameless', '#2a0a0a', '#facc15', '#fffbeb', 'dragon', true]),
+    ],
+  },
+};
+const LIMITED_SKINS: Skin[] = Object.values(LIMITED).flatMap((s) => [...s.guns, ...s.knives]);
+
 /** брелки как лоты рынка: покупка кладёт брелок в коллекцию, а не в предметы */
 const CHARM_SKINS: Skin[] = (Object.keys(CHARMS) as CharmId[]).map((charmId) => {
   const c = CHARMS[charmId];
@@ -360,6 +409,8 @@ export const SKINS: Skin[] = [
     ['neoncolor', 'Neon Color', 'Rare', '#2e1065', '#22d3ee'], ['radiateheat', 'Radiate Heat', 'Uncommon', '#c2410c', '#fde047'],
     ['infernalskull', 'Infernal Skull', 'Arcane', '#7f1d1d', '#fb923c'], ['hurryghost', 'Hurry Ghost', 'Uncommon', '#4338ca', '#e0e7ff'],
     ['batrider', 'Batrider', 'Rare', '#3b0764', '#a3e635'], ['madsanta', 'Mad Santa', 'Legendary', '#166534', '#dc2626']),
+  // строго в конце: SV2-коды хранят номер скина в этом списке
+  ...LIMITED_SKINS,
 ];
 
 // ---------- без примитивных раскрасок ----------
@@ -396,6 +447,7 @@ const KIND_NAMES: Record<ItemKind, string> = {
 };
 /** точное название, например: M4 "Necromancer" */
 export const skinTitle = (s: Skin): string => {
+  if (s.limited) return `${s.weapon ? WEAPONS[s.weapon].name : KIND_NAMES[s.kind]} "${s.name}" · LIMITED`;
   if (s.fragment) return s.rarity === 'Nameless' ? 'Nameless Fragment' : `${s.name} ${s.rarity}`;
   if (s.starter) return s.name;
   if (s.caseId || s.charmId) return s.name;
@@ -532,6 +584,8 @@ function decorateMarket(): void {
   const paint = (): void => {
     root.querySelectorAll<HTMLButtonElement>('button[data-act="buy"]').forEach((button) => {
       const card = button.parentElement!;
+      // LIMITED на рынке не показываем
+      if (getSkin(button.dataset.id!)?.limited) card.hidden = true;
       if (card.querySelector('.stock')) return;
       const stock = stockOf(button.dataset.id!);
       const label = document.createElement('small');
@@ -726,7 +780,7 @@ const dropsOf = (def: CaseDef): Skin[] => {
     else if (def.skins) {
       const wanted = new Set(def.skins);
       drops = [...SKINS.filter((s) => wanted.has(s.id)), ...(def.cases ?? []).map(caseSkin)];
-    } else drops = SKINS.filter((s) => def.pool.includes(s.kind));
+    } else drops = SKINS.filter((s) => !s.limited && def.pool.includes(s.kind));
     dropCache.set(def.id, drops);
   }
   return drops;
@@ -864,7 +918,7 @@ function readShortCode(body: string): Reward | null {
   if (type === 0) return unpackAmount(value) ? { gold: unpackAmount(value) } : null;
   if (type === 1) return unpackAmount(value) ? { silver: unpackAmount(value) } : null;
   if (type === 2) return CASES[value] ? { caseId: CASES[value].id } : null;
-  if (type === 3) return SKINS[value] && !SKINS[value].starter ? { skinId: SKINS[value].id } : null;
+  if (type === 3) return SKINS[value] && !SKINS[value].starter && !SKINS[value].limited ? { skinId: SKINS[value].id } : null;
   if (type === 4) {
     const charmId = (Object.keys(CHARMS) as CharmId[])[value];
     return charmId ? { charmId } : null;
@@ -894,8 +948,9 @@ export function saveCustomPromo(word: string, reward: Reward): void {
 /** эти коды можно вводить сколько угодно раз */
 const REPEATABLE_CODES = new Set(['ZEROGOLD']);
 
-// ---------- Battle Pass «WINTER SHINE» ----------
-export const PASS_NAME = 'WINTER SHINE';
+// ---------- Battle Pass: три сезона подряд ----------
+/** название просматриваемого сезона (живая привязка для ui.ts) */
+export let PASS_NAME = SEASONS[0].name;
 export const PASS_LEVELS = 45;
 export const GOLD_PASS_PRICE = 1200;
 export type PassTrack = 'free' | 'gold';
@@ -941,7 +996,81 @@ const GOLD_CYCLE: Reward[] = [
 export const GOLD_PASS_REWARDS: PassItem[] = Array.from({ length: PASS_LEVELS }, (_, i) => ({
   level: i + 1, ...(GOLD_MILESTONES[i + 1] ?? GOLD_CYCLE[i % GOLD_CYCLE.length]),
 }));
-export const passRewards = (track: PassTrack): PassItem[] => (track === 'gold' ? GOLD_PASS_REWARDS : PASS_REWARDS);
+
+/** XP на сезон: следующий открывается на последнем уровне предыдущего */
+export const SEASON_XP = (PASS_LEVELS - 1) * XP_PER_LEVEL;
+export const unlockedSeason = (xp: number): SeasonId =>
+  Math.min(SEASONS.length, Math.floor(xp / SEASON_XP) + 1) as SeasonId;
+
+/** награды сезонов 2 и 3 */
+interface SeasonLoot {
+  boxes: string[];
+  freeSkins: string[];
+  milestones: Record<number, string>;
+  cases: [string, string, string, string];
+}
+const LOOT: Record<2 | 3, SeasonLoot> = {
+  2: {
+    boxes: ['paranoia-b', 'reforged-b', 'syndicate-b'],
+    freeSkins: ['mp7-plasma', 'm40-cyberfrost', 'akr12-forge', 'mac10-arcade', 'fiveseven-graphite', 'g22-cyber'],
+    milestones: {
+      1: 'usp-synthwave', 5: 'm4-cyber', 10: 'akr-neonrider', 15: 'famas-prism', 20: 'val-void',
+      25: 'daggers-venom', 30: 'm4a1-y27-voltage', 35: 'akr-y27-voltage', 40: 'butterfly-y27-voltage',
+    },
+    cases: ['syndicate-w', 'syndicate-c', 'syndicate', 'grip'],
+  },
+  3: {
+    boxes: ['osiris', 'revenge', 'fable-b'],
+    freeSkins: ['fnfal-swamp', 'tec9-rusty', 'mallard-walnut', 'akr-dune', 'val-crimson', 'sm1014-lava'],
+    milestones: {
+      1: 'fnfal-inferno', 5: 'akr12-y27-hydra', 10: 'sm1014-y27-phoenix', 15: 'm16-y27-hydra', 20: 'awm-ryujin',
+      25: 'deagle-dragonking', 30: 'akr-dragonfire', 35: 'kukri-dragonscale', 40: 'karambit-lore',
+    },
+    cases: ['empire', 'kitsune-c', 'blades', 'aurora-t'],
+  },
+};
+
+const levels = (make: (level: number, i: number) => Reward): PassItem[] =>
+  Array.from({ length: PASS_LEVELS }, (_, i) => ({ level: i + 1, ...make(i + 1, i) }));
+
+const seasonFree = ({ boxes, freeSkins }: SeasonLoot): PassItem[] => levels((level, i) => {
+  const turn = Math.floor(i / 5);
+  const variants: Reward[] = [
+    { silver: 600 + level * 25 }, { caseId: boxes[turn % boxes.length] }, { gold: 10 + level },
+    { skinId: freeSkins[turn % freeSkins.length] }, { fragments: { [turn % 2 ? 'Epic' : 'Rare']: 4 } },
+  ];
+  return variants[i % 5];
+});
+
+const seasonGold = ({ milestones, cases }: SeasonLoot): PassItem[] => levels((level, i) => {
+  if (milestones[level]) return { skinId: milestones[level] };
+  const cycle: Reward[] = [
+    { caseId: cases[0] }, { silver: 1500 }, { caseId: cases[1] }, { fragments: { Epic: 3 } },
+    { caseId: cases[2] }, { gold: 30 }, { caseId: cases[3] }, { fragments: { Legendary: 2 } },
+  ];
+  return cycle[i % cycle.length];
+});
+
+/** ставит LIMITED-предметы на их уровни */
+function withLimited(season: SeasonId, track: PassTrack, rewards: PassItem[]): PassItem[] {
+  const { guns, knives } = LIMITED[season];
+  const slots: Record<number, Skin | undefined> = track === 'free'
+    ? { 25: guns[0], 45: knives[0] }
+    : { 12: guns[1], 24: guns[2], 36: guns[3], 44: knives[1], 45: knives[2] };
+  return rewards.map((r) => {
+    const skin = slots[r.level];
+    return skin ? { level: r.level, skinId: skin.id } : r;
+  });
+}
+
+const SEASON_REWARDS: Record<SeasonId, Record<PassTrack, PassItem[]>> = {
+  1: { free: withLimited(1, 'free', PASS_REWARDS), gold: withLimited(1, 'gold', GOLD_PASS_REWARDS) },
+  2: { free: withLimited(2, 'free', seasonFree(LOOT[2])), gold: withLimited(2, 'gold', seasonGold(LOOT[2])) },
+  3: { free: withLimited(3, 'free', seasonFree(LOOT[3])), gold: withLimited(3, 'gold', seasonGold(LOOT[3])) },
+};
+let viewSeason: SeasonId = 1;
+/** награды просматриваемого сезона */
+export const passRewards = (track: PassTrack): PassItem[] => SEASON_REWARDS[viewSeason][track];
 
 // ---------- ежедневные задания ----------
 export type QuestId = 'kills' | 'headshots' | 'wins' | 'matches' | 'knife';
@@ -987,8 +1116,99 @@ export const BUNDLES: Bundle[] = [
 export type OwnedItem = Item & { bound?: boolean };
 export const isBound = (item: Item): boolean => (item as OwnedItem).bound === true;
 
-/** сохранение с полями пасса: types.ts не меняем */
-export type PassSave = SaveData & { goldPass: boolean; goldClaimed: number[]; quests: QuestLog };
+/**
+ * Сохранение с полями пасса. passClaimed и goldClaimed относятся к сезону 1,
+ * goldPass повторяет значение просматриваемого сезона (его читает ui.ts).
+ */
+export type PassSave = SaveData & {
+  goldPass: boolean;
+  goldClaimed: number[];
+  quests: QuestLog;
+  /** прогресс по сезонам: индекс = сезон − 1 */
+  seasons: SeasonProgress[];
+  /** просматриваемый сезон */
+  passSeason: SeasonId;
+  /** самый поздний уже открытый сезон: чтобы переключиться на новый один раз */
+  seasonSeen: SeasonId;
+};
+
+const emptySeason = (): SeasonProgress => ({ free: [], gold: [], goldPass: false });
+const seasonId = (v: unknown): SeasonId => (v === 2 || v === 3 ? v : 1);
+
+function cleanSeasons(d: Partial<PassSave>): SeasonProgress[] {
+  if (Array.isArray(d.seasons)) {
+    return SEASONS.map((_, i) => ({
+      free: numbers(d.seasons![i]?.free), gold: numbers(d.seasons![i]?.gold), goldPass: d.seasons![i]?.goldPass === true,
+    }));
+  }
+  // старое сохранение: уровни, где теперь лежит LIMITED, снова можно забрать
+  const open = (claimed: number[], track: PassTrack): number[] => claimed.filter((level) => {
+    const skinId = SEASON_REWARDS[1][track][level - 1]?.skinId;
+    return !(skinId && getSkin(skinId)?.limited);
+  });
+  return [
+    { free: open(numbers(d.passClaimed), 'free'), gold: open(numbers(d.goldClaimed), 'gold'), goldPass: d.goldPass === true },
+    emptySeason(), emptySeason(),
+  ];
+}
+
+// ---------- профиль ----------
+const PROFILE_KEY = 'standvibe-profile-v1';
+const newPlayerId = (): string => String(10_000_000 + Math.floor(Math.random() * 90_000_000));
+/** без символов разметки: ui.ts вставляет ник в innerHTML */
+const cleanNickname = (v: unknown): string =>
+  (typeof v === 'string' ? v.replace(/[<>&"'`]/g, '').trim().slice(0, NICKNAME_MAX) : '') || 'Player';
+
+function storeProfile(profile: PlayerProfile): void {
+  try {
+    localStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
+  } catch {
+    // приватный режим: профиль живёт до перезагрузки
+  }
+}
+
+/** отдельный ключ: ID переживает сброс игрового сохранения */
+function loadProfile(): PlayerProfile {
+  let d: Partial<PlayerProfile> = {};
+  try {
+    d = JSON.parse(localStorage.getItem(PROFILE_KEY) ?? '{}') ?? {};
+  } catch {
+    // повреждённые данные: создаём заново
+  }
+  const profile: PlayerProfile = {
+    nickname: cleanNickname(d.nickname),
+    id: typeof d.id === 'string' && /^\d{8}$/.test(d.id) ? d.id : newPlayerId(),
+    avatar: AVATARS.find((a) => a.id === d.avatar)?.id ?? AVATARS[0].id,
+    frame: FRAMES.find((f) => f.id === d.frame)?.id ?? FRAMES[0].id,
+  };
+  storeProfile(profile);
+  return profile;
+}
+
+const PROFILE_CSS = `
+#nickname, .player-id { cursor: pointer; }
+.player-id { display: block; font-size: 10px; color: var(--muted); }
+.avatar, .pf-face { box-sizing: border-box; border: 3px solid; display: grid; place-content: stretch; place-items: center; background: #151a30; }
+.frame-bronze { border-color: #b4713d; }
+.frame-silver { border-color: #cbd5e1; box-shadow: 0 0 6px #cbd5e188; }
+.frame-gold { border-color: #facc15; box-shadow: 0 0 9px #facc15, inset 0 0 6px #a16207; }
+.frame-neon { border-color: #22d3ee; box-shadow: 0 0 10px #22d3ee, 0 0 18px #e879f9; }
+.frame-fire { border-color: #f97316; animation: pf-fire .8s ease-in-out infinite alternate; }
+.frame-nameless { border-color: #ffb020; animation: pf-nameless 2.4s linear infinite; }
+@keyframes pf-fire { from { box-shadow: 0 0 6px #ef4444, 0 -3px 10px #f97316; } to { box-shadow: 0 0 10px #f97316, 0 -7px 18px #fde047; } }
+@keyframes pf-nameless { 0%, 100% { box-shadow: 0 0 12px #ffb020; } 33% { box-shadow: 0 0 14px #ff4fa8; } 66% { box-shadow: 0 0 14px #22d3ee; } }
+#profile-modal .box { width: min(460px, 100%); max-height: 100%; overflow: auto; }
+.pf-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin: 6px 0 12px; }
+.pf-grid.frames { grid-template-columns: repeat(3, 1fr); }
+.pf-grid button { padding: 6px; display: grid; justify-items: center; gap: 4px; font-size: 11px; }
+.pf-grid button.active { outline: 2px solid #3ddc97; }
+.pf-grid button:disabled { opacity: .45; }
+.pf-face { width: 44px; height: 44px; }
+#profile-modal input { width: 100%; box-sizing: border-box; padding: 8px; font: inherit; color: #fff; background: #0b0d24; border: 1px solid #7dd3fc66; }
+.bp-seasons { display: flex; gap: 4px; }
+.bp-head .bp-seasons button { border-bottom: 3px solid transparent; }
+.bp-head .bp-seasons button.active { border-color: var(--s); color: var(--s); }
+`;
 
 // ---------- сохранение ----------
 const defaultSettings = (): Settings => ({
@@ -1027,6 +1247,7 @@ const fresh = (): PassSave => ensureStarter<PassSave>({
   promoUsed: [], levelClaimed: [], charms: {}, fragments: noFragments(), pendingFragments: {},
   stats: emptyStats(),
   goldPass: false, goldClaimed: [], quests: emptyQuests(),
+  seasons: SEASONS.map(emptySeason), passSeason: 1, seasonSeen: 1,
 });
 
 const num = (v: unknown): number =>
@@ -1167,6 +1388,8 @@ function load(): PassSave {
       if (pending) pendingFragments[r] = pending;
     }
 
+    const seasons = cleanSeasons(d);
+
     return ensureStarter<PassSave>({
       version: 1,
       gold: num(d.gold),
@@ -1183,7 +1406,7 @@ function load(): PassSave {
       pendingSilver: num(d.pendingSilver),
       pendingGold: num(d.pendingGold),
       xp: num(d.xp),
-      passClaimed: numbers(d.passClaimed),
+      passClaimed: seasons[0].free,
       cases,
       lastDaily: typeof d.lastDaily === 'string' ? d.lastDaily : '',
       settings: cleanSettings(d.settings),
@@ -1193,8 +1416,11 @@ function load(): PassSave {
       fragments,
       pendingFragments,
       stats: cleanStats(d.stats),
-      goldPass: d.goldPass === true,
-      goldClaimed: numbers(d.goldClaimed),
+      goldPass: seasons[0].goldPass,
+      goldClaimed: seasons[0].gold,
+      seasons,
+      passSeason: seasonId(d.passSeason),
+      seasonSeen: seasonId(d.seasonSeen),
       quests: cleanQuests(d.quests),
     });
   } catch {
@@ -1216,11 +1442,14 @@ const newItem = (skinId: string, dropped = false): Item => {
 
 export class Economy {
   data: PassSave = load();
+  profile: PlayerProfile = loadProfile();
   private listeners: Array<() => void> = [];
 
   constructor() {
     market = this.data.market;
     decorateMarket();
+    this.syncSeason();
+    this.mountProfile();
   }
 
   onChange(fn: () => void): void {
@@ -1236,6 +1465,7 @@ export class Economy {
   }
 
   private commit(): void {
+    this.syncSeason();
     this.save();
     this.listeners.forEach((fn) => fn());
   }
@@ -1343,7 +1573,11 @@ export class Economy {
     if (r.caseId) this.data.cases[r.caseId] = this.ownedCount(r.caseId) + 1;
     const gift = r.skinId ? getSkin(r.skinId) : undefined;
     if (gift?.charmId) this.addCharm(gift.charmId);
-    else if (gift && !gift.starter) this.data.items.push(newItem(gift.id));
+    else if (gift && !gift.starter) {
+      // LIMITED привязан к аккаунту: нельзя продать или разобрать
+      const item: OwnedItem = gift.limited ? { ...newItem(gift.id), bound: true } : newItem(gift.id);
+      this.data.items.push(item);
+    }
     if (r.charmId) this.addCharm(r.charmId);
     for (const rarity of RARITIES) this.data.fragments[rarity] += r.fragments?.[rarity] ?? 0;
   }
@@ -1390,6 +1624,8 @@ export class Economy {
 
   /** одноразовая выдача награды; id запоминается, повторно не сработает */
   redeemReward(id: string, reward: Reward): PromoResult {
+    // LIMITED выдаётся только пассом
+    if (reward.skinId && getSkin(reward.skinId)?.limited) return { status: 'unknown' };
     if (this.data.promoUsed.includes(id)) return { status: 'used' };
     this.data.promoUsed.push(id);
     this.grant(reward);
@@ -1398,21 +1634,54 @@ export class Economy {
   }
 
   // ---------- Battle Pass ----------
+  /** самый поздний открытый сезон */
+  currentSeason(): SeasonId {
+    return unlockedSeason(this.data.xp);
+  }
+
+  /** переключатель сезонов: доступны завершённые и текущий */
+  setPassSeason(season: SeasonId): boolean {
+    if (season > this.currentSeason()) return false;
+    this.data.passSeason = season;
+    this.commit();
+    return true;
+  }
+
+  /** открывает новый сезон и обновляет всё, что зависит от просматриваемого */
+  private syncSeason(): void {
+    const unlocked = this.currentSeason();
+    if (unlocked > this.data.seasonSeen) {
+      this.data.seasonSeen = unlocked;
+      this.data.passSeason = unlocked;
+    }
+    if (this.data.passSeason > unlocked) this.data.passSeason = unlocked;
+    viewSeason = this.data.passSeason;
+    PASS_NAME = SEASONS[viewSeason - 1].name;
+    this.data.goldPass = this.season().goldPass;
+    const banner = typeof document === 'undefined' ? null : document.querySelector('.pass b');
+    if (banner) banner.textContent = PASS_NAME;
+  }
+
+  private season(): SeasonProgress {
+    return this.data.seasons[this.data.passSeason - 1];
+  }
+
+  /** уровень в просматриваемом сезоне */
   passLevel(): number {
-    return Math.min(PASS_LEVELS, this.levelInfo().level);
+    const xp = Math.max(0, this.data.xp - (this.data.passSeason - 1) * SEASON_XP);
+    return Math.min(PASS_LEVELS, Math.floor(xp / XP_PER_LEVEL) + 1);
   }
 
   passStatus(level: number, track: PassTrack = 'free'): PassStatus {
-    const claimed = track === 'gold' ? this.data.goldClaimed : this.data.passClaimed;
-    if (claimed.includes(level)) return 'claimed';
-    if (track === 'gold' && !this.data.goldPass) return 'locked';
+    if (this.season()[track].includes(level)) return 'claimed';
+    if (track === 'gold' && !this.season().goldPass) return 'locked';
     return this.passLevel() >= level ? 'ready' : 'locked';
   }
 
   claimPass(level: number, track: PassTrack = 'free'): boolean {
     const reward = passRewards(track).find((r) => r.level === level);
     if (!reward || this.passStatus(level, track) !== 'ready') return false;
-    (track === 'gold' ? this.data.goldClaimed : this.data.passClaimed).push(level);
+    this.season()[track].push(level);
     this.grant(reward);
     this.commit();
     return true;
@@ -1430,8 +1699,8 @@ export class Economy {
   }
 
   buyGoldPass(): boolean {
-    if (this.data.goldPass || !this.spend(GOLD_PASS_PRICE, 'gold')) return false;
-    this.data.goldPass = true;
+    if (this.season().goldPass || !this.spend(GOLD_PASS_PRICE, 'gold')) return false;
+    this.season().goldPass = true;
     this.commit();
     return true;
   }
@@ -1545,7 +1814,7 @@ export class Economy {
   /** false: не хватает Gold или лот распродан */
   buy(skinId: string, stattrak = false): boolean {
     const s = getSkin(skinId);
-    if (!s || s.starter || (stattrak && !canStatTrak(s))) return false;
+    if (!s || s.starter || s.limited || (stattrak && !canStatTrak(s))) return false;
     if (stockOf(s.id, stattrak) <= 0 || !this.spend(priceOf(s, stattrak), 'gold')) return false;
     if (s.charmId) this.addCharm(s.charmId);
     else this.data.items.push(stattrak ? { ...newItem(s.id), stattrak: true, kills: 0 } : newItem(s.id));
@@ -1564,7 +1833,7 @@ export class Economy {
   /** предмет со StatTrak из меню разработчика */
   grantStatTrak(skinId: string): boolean {
     const s = getSkin(skinId);
-    if (!s || !canStatTrak(s)) return false;
+    if (!s || s.limited || !canStatTrak(s)) return false;
     this.data.items.push({ ...newItem(s.id), stattrak: true, kills: 0 });
     this.commit();
     return true;
@@ -1786,6 +2055,140 @@ export class Economy {
   equippedAgent(side: Side = this.data.side): Skin {
     const item = this.find(this.data.agents[side] ?? '');
     return (item && getSkin(item.skinId)) || DEFAULT_AGENTS[side];
+  }
+
+  // ---------- профиль ----------
+  setNickname(name: string): void {
+    this.updateProfile({ nickname: cleanNickname(name) });
+  }
+
+  setAvatar(avatar: AvatarId): void {
+    this.updateProfile({ avatar });
+  }
+
+  frameUnlocked(id: FrameId): boolean {
+    const frame = FRAMES.find((f) => f.id === id);
+    return !!frame && this.levelInfo().level >= frame.level;
+  }
+
+  setFrame(frame: FrameId): boolean {
+    if (!this.frameUnlocked(frame)) return false;
+    this.updateProfile({ frame });
+    return true;
+  }
+
+  private updateProfile(patch: Partial<PlayerProfile>): void {
+    this.profile = { ...this.profile, ...patch };
+    storeProfile(this.profile);
+    this.paintProfile();
+  }
+
+  private avatarArt(): string {
+    const avatar = AVATARS.find((a) => a.id === this.profile.avatar) ?? AVATARS[0];
+    return `<span style="display:contents;color:${avatar.color}">${avatar.art}</span>`;
+  }
+
+  /** рамка, которую можно показать на текущем уровне */
+  private shownFrame(): FrameId {
+    return this.frameUnlocked(this.profile.frame) ? this.profile.frame : 'bronze';
+  }
+
+  /** шапка лобби, окно профиля и переключатель сезонов; разметку ui.ts не меняем */
+  private mountProfile(): void {
+    if (typeof document === 'undefined') return;
+    const style = document.createElement('style');
+    style.textContent = PROFILE_CSS;
+    document.head.appendChild(style);
+
+    const nickname = document.getElementById('nickname');
+    const idLine = document.createElement('small');
+    idLine.className = 'player-id';
+    nickname?.after(idLine);
+
+    const modal = document.createElement('div');
+    modal.id = 'profile-modal';
+    modal.className = 'modal';
+    modal.hidden = true;
+    document.body.appendChild(modal);
+    // аватар не трогаем: по 5 нажатиям на него открывается меню разработчика
+    const open = (): void => {
+      modal.hidden = false;
+      this.paintProfile();
+    };
+    nickname?.addEventListener('click', open);
+    idLine.addEventListener('click', open);
+
+    modal.addEventListener('click', (e) => {
+      const button = (e.target as HTMLElement).closest<HTMLButtonElement>('button');
+      if (!button) return;
+      const { avatar, frame } = button.dataset;
+      if (avatar) this.setAvatar(avatar as AvatarId);
+      else if (frame) this.setFrame(frame as FrameId);
+      else if (button.hasAttribute('data-close')) modal.hidden = true;
+    });
+    modal.addEventListener('change', (e) => {
+      if (e.target instanceof HTMLInputElement) this.setNickname(e.target.value);
+    });
+
+    this.listeners.push(() => this.paintProfile());
+    this.paintProfile();
+    // окно пасса создаёт UI уже после Economy
+    window.setTimeout(() => this.mountSeasonSwitch(), 0);
+  }
+
+  private paintProfile(): void {
+    if (typeof document === 'undefined') return;
+    const frame = this.shownFrame();
+    const avatar = document.querySelector<HTMLElement>('.avatar');
+    if (avatar) {
+      avatar.className = `avatar frame-${frame}`;
+      avatar.innerHTML = this.avatarArt();
+    }
+    const nickname = document.getElementById('nickname');
+    if (nickname) nickname.textContent = this.profile.nickname;
+    const idLine = document.querySelector('.player-id');
+    if (idLine) idLine.textContent = `ID ${this.profile.id} ✎`;
+
+    const modal = document.getElementById('profile-modal');
+    if (!modal || modal.hidden) return;
+    const avatars = AVATARS.map((a) =>
+      `<button data-avatar="${a.id}" class="${a.id === this.profile.avatar ? 'active' : ''}" title="${a.name}" aria-label="${a.name}">` +
+      `<span class="pf-face frame-${frame}" style="color:${a.color}">${a.art}</span></button>`).join('');
+    const frames = FRAMES.map((f) =>
+      `<button data-frame="${f.id}" class="${f.id === frame ? 'active' : ''}" ${this.frameUnlocked(f.id) ? '' : 'disabled'}>` +
+      `<span class="pf-face frame-${f.id}">${this.avatarArt()}</span>${f.name}<small>ур. ${f.level}</small></button>`).join('');
+    const scroll = modal.firstElementChild?.scrollTop ?? 0;
+    modal.innerHTML = `<div class="box"><h2>Профиль</h2><p>ID ${this.profile.id} · уровень ${this.levelInfo().level}</p>` +
+      `<input maxlength="${NICKNAME_MAX}" aria-label="Никнейм" placeholder="Player">` +
+      `<h3>Аватарка</h3><div class="pf-grid">${avatars}</div>` +
+      `<h3>Рамка</h3><div class="pf-grid frames">${frames}</div><button data-close>Готово</button></div>`;
+    modal.querySelector('input')!.value = this.profile.nickname;
+    modal.firstElementChild!.scrollTop = scroll;
+  }
+
+  private mountSeasonSwitch(): void {
+    const modal = document.getElementById('pass-modal');
+    if (!modal) return;
+    const paint = (): void => {
+      const head = modal.querySelector('.bp-head');
+      if (!head || head.querySelector('.bp-seasons')) return;
+      const nav = document.createElement('nav');
+      nav.className = 'bp-seasons';
+      for (const s of SEASONS) {
+        const button = document.createElement('button');
+        const locked = s.id > this.currentSeason();
+        button.textContent = `${locked ? '🔒 ' : s.id < this.currentSeason() ? '✓ ' : ''}Сезон ${s.id}`;
+        button.title = s.name;
+        button.disabled = locked;
+        button.className = s.id === this.data.passSeason ? 'active' : '';
+        button.style.setProperty('--s', s.color);
+        button.onclick = () => this.setPassSeason(s.id);
+        nav.appendChild(button);
+      }
+      head.querySelector('h2')?.after(nav);
+    };
+    new MutationObserver(paint).observe(modal, { childList: true });
+    paint();
   }
 
   // ---------- настройки ----------
